@@ -105,3 +105,25 @@ test('подписки и рейды озвучиваются по шаблон�
   app.onUserNotice({ kind: 'raid', login: 'small', displayName: 'Small', raider: 'Small', viewers: 3 });
   assert.strictEqual(app.queue.length, 4);
 });
+
+test('голос с эффектом: «!голос дмитрий+эхо» и «!!! [эмма+рация] текст»', () => {
+  const app = makeApp();
+  app.onChatMessage(msg('!голос дмитрий+эхо'));
+  app.onChatMessage(msg('!!! раз'));
+  app.onChatMessage(msg('!!! [эмма+рация] два', { login: 'other' }));
+  app.onChatMessage(msg('!!! [эмма+несуществующий] три', { login: 'third' }));
+  assert.strictEqual(app.queue[0].voiceId, 'дмитрий+эхо');
+  assert.strictEqual(app.settings.findVoice(app.queue[0].voiceId).effect, 'echo');
+  assert.strictEqual(app.queue[1].voiceId, 'эмма+рация');
+  assert.strictEqual(app.queue[2].text, '[эмма+несуществующий] три', 'неизвестный эффект — текст читается как есть');
+  app.settings.update({ allowEffects: false });
+  assert.strictEqual(app.settings.findVoice('дмитрий+эхо'), null);
+});
+
+test('новые стандартные голоса добавляются к старому списку', () => {
+  const app = makeApp();
+  app.settings.update({ voices: [{ id: 'мой', engine: 'edge', voice: 'ru-RU-DmitryNeural' }] });
+  const n = app.settings.addMissingDefaultVoices();
+  assert.ok(n > 20);
+  assert.strictEqual(app.settings.data.voices[0].id, 'мой');
+});

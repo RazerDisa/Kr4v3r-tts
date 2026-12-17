@@ -216,12 +216,26 @@ class TwitchChat extends EventEmitter {
 
   say(text) {
     if (!this.canSend || !text) return false;
-    // не чаще одного сообщения в 1.5 с, чтобы не словить лимиты
-    const now = Date.now();
-    if (now - this.lastSay < 1500) return false;
-    this.lastSay = now;
-    this.ws.send(`PRIVMSG #${this.channel} :${String(text).replace(/[\r\n]+/g, ' ').slice(0, 450)}`);
+    // очередь исходящих: не чаще одного сообщения в 1.5 с, чтобы не словить лимиты Twitch
+    this.outbox = this.outbox || [];
+    if (this.outbox.length >= 5) return false;
+    this.outbox.push(String(text).replace(/[\r\n]+/g, ' ').slice(0, 450));
+    this._flush();
     return true;
+  }
+
+  _flush() {
+    if (this._flushTimer || !this.outbox.length) return;
+    const wait = Math.max(0, this.lastSay + 1500 - Date.now());
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      const msg = this.outbox.shift();
+      if (msg && this.canSend) {
+        this.ws.send(`PRIVMSG #${this.channel} :${msg}`);
+        this.lastSay = Date.now();
+      }
+      this._flush();
+    }, wait);
   }
 }
 

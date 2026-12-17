@@ -5,7 +5,8 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Settings } = require('./settings');
 const { App } = require('./app');
-const { listEdgeVoices, synthesizeEdge } = require('./tts');
+const { listEdgeVoices, synthesize } = require('./tts');
+const { EFFECTS } = require('./effects');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -45,13 +46,13 @@ const server = http.createServer(async (req, res) => {
     const v = settings.findVoice(url.searchParams.get('voice')) || settings.defaultVoice();
     const text = (url.searchParams.get('text') || 'Привет! Так звучит этот голос.').slice(0, 300);
     if (!v) return sendJson(res, 400, { error: 'нет голоса' });
-    if (v.engine !== 'edge') return sendJson(res, 200, { browser: { voice: v.voice, rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch }, text });
+    if (v.engine === 'browser') return sendJson(res, 200, { browser: { voice: v.voice, rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch }, text, effect: v.effect });
     try {
-      const buf = await synthesizeEdge(text, v.voice, { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch });
+      const buf = await synthesize(text, v, { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch });
       const id = 'preview-' + Date.now();
       previewCache.set(id, buf);
       setTimeout(() => previewCache.delete(id), 120000);
-      return sendJson(res, 200, { audioUrl: `/audio/${id}.mp3` });
+      return sendJson(res, 200, { audioUrl: `/audio/${id}.mp3`, effect: v.effect });
     } catch (e) {
       return sendJson(res, 502, { error: e.message });
     }
@@ -70,6 +71,7 @@ const server = http.createServer(async (req, res) => {
 // ---------------- WebSocket: панель и плееры ----------------
 const wss = new WebSocketServer({ server, path: '/ws' });
 const panels = new Set();
+let browserVoices = [];
 const players = new Set();
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
@@ -106,19 +108,29 @@ wss.on('connection', (ws, req) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'ended') app.finish(m.id);
       if (m.type === 'error') app.log('error', `Плеер: ${m.message}`);
+      // плеер сообщает, какие голоса есть в его браузере (для движка browser)
+      if (m.type === 'browserVoices' && Array.isArray(m.voices)) {
+        browserVoices = m.voices.slice(0, 500).map((v) => ({ name: String(v.name).slice(0, 200), lang: String(v.lang).slice(0, 20) }));
+        toPanels({ type: 'browserVoices', voices: browserVoices });
+      }
     });
     ws.on('close', () => { players.delete(ws); app.setPlayers(players.size); });
     return;
   }
 
   panels.add(ws);
-  send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, voices: settings.data.voices });
+  send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, effects: EFFECTS, browserVoices });
   ws.on('close', () => panels.delete(ws));
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     switch (m.type) {
       case 'update': settings.update(m.patch); break;
       case 'reset': settings.reset(); break;
+      case 'addDefaultVoices': {
+        const n = settings.addMissingDefaultVoices();
+        send(ws, { type: 'toast', text: n ? `Добавлено голосов: ${n}` : 'Все стандартные голоса уже есть' });
+        break;
+      }
       case 'skip': app.skip(); break;
       case 'clear': app.clearQueue(); break;
       case 'remove': app.removeItem(m.id); break;

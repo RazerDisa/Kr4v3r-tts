@@ -2,6 +2,10 @@
 
 // Настройки по умолчанию. Всё, что меняется в панели, сохраняется в data/settings.json
 // и накладывается поверх этих значений.
+function v(id, aliases, engine, voice, rate = 0, pitch = 0, effect = 'none') {
+  return { id, aliases, engine, voice, rate, pitch, effect, enabled: true };
+}
+
 module.exports = {
   // --- Подключение к Twitch ---
   channel: '',            // канал, чат которого слушаем (без #)
@@ -81,21 +85,52 @@ module.exports = {
   voicesCommand: '!голоса',
   modCommand: '!tts',
 
-  // engine: edge — нейронные голоса Microsoft Edge (генерируются на сервере)
-  //         browser — голоса браузера (Web Speech API), работает без интернета
+  // engine: edge    — нейронные голоса Microsoft Edge (генерируются на сервере, бесплатно)
+  //         google  — голос Google Переводчика; в поле voice — код языка (ru, uk, en…)
+  //         browser — голоса браузера/Windows (Web Speech API), работает без интернета
   // rate/pitch у голоса добавляются к общим настройкам — так делаются «приколы».
+  // effect — звуковой эффект в плеере: none, echo, cave, radio, phone, robot, underwater, megaphone.
+  // «Мультиязычные» голоса читают русский текст с лёгким акцентом.
   voices: [
-    { id: 'дмитрий',   aliases: ['dmitry', 'дима'],      engine: 'edge', voice: 'ru-RU-DmitryNeural',   rate: 0,   pitch: 0,   enabled: true },
-    { id: 'светлана',  aliases: ['svetlana', 'света'],   engine: 'edge', voice: 'ru-RU-SvetlanaNeural', rate: 0,   pitch: 0,   enabled: true },
-    { id: 'эндрю',     aliases: ['andrew'],              engine: 'edge', voice: 'en-US-AndrewMultilingualNeural', rate: 0, pitch: 0, enabled: true },
-    { id: 'эмма',      aliases: ['emma'],                engine: 'edge', voice: 'en-US-EmmaMultilingualNeural',   rate: 0, pitch: 0, enabled: true },
-    { id: 'остап',     aliases: ['ostap'],               engine: 'edge', voice: 'uk-UA-OstapNeural',    rate: 0,   pitch: 0,   enabled: true },
-    { id: 'поліна',    aliases: ['полина', 'polina'],    engine: 'edge', voice: 'uk-UA-PolinaNeural',   rate: 0,   pitch: 0,   enabled: true },
-    { id: 'бурундук',  aliases: ['chipmunk'],            engine: 'edge', voice: 'ru-RU-SvetlanaNeural', rate: 35,  pitch: 50,  enabled: true },
-    { id: 'демон',     aliases: ['demon'],               engine: 'edge', voice: 'ru-RU-DmitryNeural',   rate: -20, pitch: -50, enabled: true },
-    { id: 'улитка',    aliases: ['slow'],                engine: 'edge', voice: 'ru-RU-DmitryNeural',   rate: -45, pitch: 0,   enabled: true },
-    { id: 'робот',     aliases: ['robot', 'браузер'],    engine: 'browser', voice: '',                  rate: 0,   pitch: 0,   enabled: true },
+    // --- русские ---
+    v('дмитрий',   ['dmitry', 'дима'],        'edge', 'ru-RU-DmitryNeural'),
+    v('светлана',  ['svetlana', 'света'],     'edge', 'ru-RU-SvetlanaNeural'),
+    v('гугл',      ['google', 'гугла'],       'google', 'ru'),
+    v('робот',     ['robot', 'браузер'],      'browser', ''),
+    // --- мультиязычные (говорят по-русски с акцентом) ---
+    v('эндрю',     ['andrew'],                'edge', 'en-US-AndrewMultilingualNeural'),
+    v('эмма',      ['emma'],                  'edge', 'en-US-EmmaMultilingualNeural'),
+    v('брайан',    ['brian'],                 'edge', 'en-US-BrianMultilingualNeural'),
+    v('ава',       ['ava'],                   'edge', 'en-US-AvaMultilingualNeural'),
+    v('уильям',    ['william'],               'edge', 'en-AU-WilliamMultilingualNeural'),
+    v('флориан',   ['florian', 'немец'],      'edge', 'de-DE-FlorianMultilingualNeural'),
+    v('серафина',  ['seraphina', 'немка'],    'edge', 'de-DE-SeraphinaMultilingualNeural'),
+    v('реми',      ['remy', 'француз'],       'edge', 'fr-FR-RemyMultilingualNeural'),
+    v('вивьен',    ['vivienne', 'француженка'], 'edge', 'fr-FR-VivienneMultilingualNeural'),
+    v('джузеппе',  ['giuseppe', 'итальянец'], 'edge', 'it-IT-GiuseppeMultilingualNeural'),
+    v('хёнсу',     ['хенсу', 'hyunsu', 'кореец'], 'edge', 'ko-KR-HyunsuMultilingualNeural'),
+    v('талита',    ['thalita', 'бразильянка'], 'edge', 'pt-BR-ThalitaMultilingualNeural'),
+    // --- украинские и казахские ---
+    v('остап',     ['ostap'],                 'edge', 'uk-UA-OstapNeural'),
+    v('поліна',    ['полина', 'polina'],      'edge', 'uk-UA-PolinaNeural'),
+    v('даулет',    ['daulet'],                'edge', 'kk-KZ-DauletNeural'),
+    v('айгуль',    ['aigul'],                 'edge', 'kk-KZ-AigulNeural'),
+    // --- приколы: скорость/высота/эффекты ---
+    v('бурундук',  ['chipmunk'],              'edge', 'ru-RU-SvetlanaNeural', 35, 50),
+    v('гелий',     ['helium', 'шарик'],       'edge', 'ru-RU-DmitryNeural', 15, 45),
+    v('демон',     ['demon'],                 'edge', 'ru-RU-DmitryNeural', -20, -50, 'cave'),
+    v('великан',   ['giant'],                 'edge', 'ru-RU-DmitryNeural', -15, -35, 'echo'),
+    v('улитка',    ['slow'],                  'edge', 'ru-RU-DmitryNeural', -45),
+    v('торопыга',  ['fast', 'быстрый'],       'edge', 'ru-RU-SvetlanaNeural', 90),
+    v('киборг',    ['cyborg'],                'edge', 'ru-RU-DmitryNeural', 0, -10, 'robot'),
+    v('рация',     ['radio', 'диспетчер'],    'edge', 'ru-RU-DmitryNeural', 10, 0, 'radio'),
+    v('оператор',  ['phone', 'телефон'],      'edge', 'ru-RU-SvetlanaNeural', 0, 0, 'phone'),
+    v('призрак',   ['ghost'],                 'edge', 'ru-RU-SvetlanaNeural', -25, -10, 'cave'),
+    v('водолаз',   ['diver'],                 'edge', 'ru-RU-DmitryNeural', -10, 0, 'underwater'),
+    v('митинг',    ['megaphone', 'рупор'],    'edge', 'ru-RU-DmitryNeural', 5, 0, 'megaphone'),
   ],
+
+  allowEffects: true,     // зрители могут добавить эффект к голосу: «!голос дмитрий+эхо»
 
   // Голоса, которые выбрали зрители: { login: voiceId }
   userVoices: {},

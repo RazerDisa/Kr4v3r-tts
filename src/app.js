@@ -2,7 +2,8 @@
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const { TwitchChat } = require('./twitch');
-const { synthesizeEdge } = require('./tts');
+const { synthesize } = require('./tts');
+const { EFFECTS } = require('./effects');
 const { cleanMessage, removeEmotes } = require('./textfilter');
 
 const ACCESS_RANK = { everyone: 0, subscribers: 1, vip: 2, moderators: 3 };
@@ -252,8 +253,12 @@ class App extends EventEmitter {
 
   cmdVoices(m) {
     const s = this.settings.data;
-    this.reply(`@${m.displayName} голоса: ${this.voiceList().join(', ')}. Выбрать: ${s.voiceCommand} имя` +
-      (s.allowInlineVoice ? `, или на одно сообщение: ${s.prefix} [имя] текст` : ''));
+    this.reply(`@${m.displayName} голоса: ${this.voiceList().join(', ')}.`);
+    if (s.allowEffects) {
+      const fx = Object.entries(EFFECTS).filter(([k]) => k !== 'none').map(([, e]) => e.names[0]);
+      this.reply(`Эффекты: ${fx.join(', ')} — добавляются через плюс: ${s.voiceCommand} дмитрий+эхо`);
+    }
+    this.reply(`Выбрать: ${s.voiceCommand} имя` + (s.allowInlineVoice ? `, или на одно сообщение: ${s.prefix} [имя] текст` : ''));
   }
 
   cmdVoice(m, args) {
@@ -275,7 +280,7 @@ class App extends EventEmitter {
       const list = this.settings.data.voices.filter((x) => x.enabled);
       v = list[Math.floor(Math.random() * list.length)];
     }
-    if (!v) return this.reply(`@${m.displayName} нет такого голоса. Список: ${s.voicesCommand}`);
+    if (!v) return this.reply(`@${m.displayName} нет такого голоса${arg.includes('+') ? ' или эффекта' : ''}. Список: ${s.voicesCommand}`);
     this.settings.setUserVoice(login, v.id);
     this.log('system', `${m.displayName} выбрал голос «${v.id}»`);
     this.emit('settings');
@@ -432,10 +437,10 @@ class App extends EventEmitter {
   prepare(item) {
     if (item._prep) return item._prep;
     const { voice, rate, pitch } = this.voiceParams(item);
-    if (!voice || voice.engine !== 'edge') { item._prep = Promise.resolve(null); return item._prep; }
-    item._prep = synthesizeEdge(this.speechText(item), voice.voice, { rate, pitch })
+    if (!voice || voice.engine === 'browser') { item._prep = Promise.resolve(null); return item._prep; }
+    item._prep = synthesize(this.speechText(item), voice, { rate, pitch })
       .then((buf) => { this.audio.set(item.id, buf); return true; })
-      .catch((e) => { this.log('error', `Синтез «${voice.voice}» не удался: ${e.message}. Использую голос браузера.`); return false; });
+      .catch((e) => { this.log('error', `Синтез «${voice.id}» (${voice.engine}) не удался: ${e.message}. Использую голос браузера.`); return false; });
     return item._prep;
   }
 
@@ -467,6 +472,7 @@ class App extends EventEmitter {
       voiceId: item.voiceId,
       maxDuration: s.maxDuration,
       alert: item.alert ? item.source : null,
+      effect: voice?.effect || 'none',
     };
     if (ok) msg.audioUrl = `/audio/${item.id}.mp3`;
     else msg.browser = { voice: voice?.engine === 'browser' ? voice.voice : '', rate, pitch };

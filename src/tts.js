@@ -41,4 +41,50 @@ async function listEdgeVoices() {
   return voicesCache;
 }
 
-module.exports = { synthesizeEdge, listEdgeVoices, escapeXml };
+// ---------------- Google Переводчик ----------------
+// Неофициальный адрес, которым пользуются многие TTS-боты. Принимает до ~200 символов за раз,
+// поэтому длинный текст режется на куски, а mp3-фрагменты склеиваются.
+function splitForGoogle(text, max = 190) {
+  const parts = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    let cut = Math.max(rest.lastIndexOf('. ', max), rest.lastIndexOf('! ', max), rest.lastIndexOf('? ', max), rest.lastIndexOf(', ', max));
+    if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max);
+    if (cut <= 0) cut = max;
+    parts.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+async function synthesizeGoogle(text, lang = 'ru', { rate = 0, timeoutMs = 15000 } = {}) {
+  const parts = splitForGoogle(text);
+  const bufs = [];
+  for (let i = 0; i < parts.length; i++) {
+    const q = new URLSearchParams({
+      ie: 'UTF-8', client: 'tw-ob', tl: lang || 'ru', q: parts[i],
+      total: String(parts.length), idx: String(i), textlen: String(parts[i].length),
+      // у Google только «обычно» и «медленно»
+      ttsspeed: rate <= -30 ? '0.24' : '1',
+    });
+    const res = await fetch(`https://translate.google.com/translate_tts?${q}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`Google TTS ответил ${res.status}`);
+    bufs.push(Buffer.from(await res.arrayBuffer()));
+  }
+  const buf = Buffer.concat(bufs);
+  if (buf.length < 500) throw new Error('пустой ответ Google TTS (проверьте код языка)');
+  return buf;
+}
+
+/** Синтез по описанию голоса. null — голос синтезируется в браузере (engine: browser). */
+async function synthesize(text, voice, { rate = 0, pitch = 0 } = {}) {
+  if (voice.engine === 'edge') return synthesizeEdge(text, voice.voice, { rate, pitch });
+  if (voice.engine === 'google') return synthesizeGoogle(text, voice.voice, { rate });
+  return null;
+}
+
+module.exports = { synthesize, synthesizeEdge, synthesizeGoogle, splitForGoogle, listEdgeVoices, escapeXml };

@@ -18,6 +18,9 @@
   let state = {};      // очередь/история/статусы
   let logs = [];
   let voicesDraft = null;
+  let EFFECTS = {};
+  let browserVoices = [];
+  let previewCtx = null;
 
   // ---------------- Схема вкладки «Настройки» ----------------
   const SCHEMA = [
@@ -83,6 +86,7 @@
     { title: 'Команды', fields: [
       { key: 'allowViewerVoice', label: 'Зрители выбирают голос', type: 'bool' },
       { key: 'allowInlineVoice', label: 'Голос на одно сообщение', type: 'bool', desc: '«!!! [бурундук] текст»' },
+      { key: 'allowEffects', label: 'Эффекты к голосам', type: 'bool', desc: '«!голос дмитрий+эхо», «!!! [эмма+рация] текст»' },
       { key: 'voiceCommand', label: 'Команда выбора голоса', type: 'text' },
       { key: 'voicesCommand', label: 'Команда списка голосов', type: 'text' },
       { key: 'modCommand', label: 'Команда модераторов', type: 'text' },
@@ -95,7 +99,7 @@
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.type === 'init') {
-        S = m.settings; state = m.state; logs = m.logs;
+        S = m.settings; state = m.state; logs = m.logs; EFFECTS = m.effects || {}; setBrowserVoices(m.browserVoices || []);
         buildSettings(); renderAll(); renderLog(); voicesDraft = null; renderVoices();
       } else if (m.type === 'settings') {
         S = m.settings; syncControls(); renderVoiceSelects(); renderUserVoices(); renderHelp();
@@ -103,6 +107,7 @@
       } else if (m.type === 'state') { state = m.state; renderState(); }
       else if (m.type === 'log') { logs.push(m.entry); if (logs.length > 200) logs.shift(); appendLog(m.entry); }
       else if (m.type === 'toast') toast(m.text);
+      else if (m.type === 'browserVoices') setBrowserVoices(m.voices);
     };
     ws.onclose = () => {
       $('#chatBadge').className = 'badge bad'; $('#chatBadge').textContent = 'Сервер недоступен';
@@ -136,9 +141,14 @@
   });
   $('#skipBtn').onclick = () => send({ type: 'skip' });
   $('#clearBtn').onclick = () => confirm('Очистить очередь?') && send({ type: 'clear' });
-  $('#testBtn').onclick = () => send({ type: 'test', text: $('#testText').value, voiceId: $('#testVoice').value });
+  const testVoiceId = () => {
+    const v = $('#testVoice').value, fx = $('#testEffect').value;
+    if (!fx) return v;
+    return (v || S.defaultVoice) + '+' + EFFECTS[fx].names[0];
+  };
+  $('#testBtn').onclick = () => send({ type: 'test', text: $('#testText').value, voiceId: testVoiceId() });
   $('#testText').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#testBtn').click(); });
-  $('#previewBtn').onclick = () => preview($('#testVoice').value, $('#testText').value);
+  $('#previewBtn').onclick = () => preview(testVoiceId(), $('#testText').value);
   $('#resetBtn').onclick = () => confirm('Сбросить все настройки (кроме канала и токена)?') && send({ type: 'reset' });
 
   function throttle(fn, ms) { let t = 0, timer; return () => { const now = Date.now(); clearTimeout(timer); if (now - t > ms) { t = now; fn(); } else timer = setTimeout(fn, ms); }; }
@@ -147,7 +157,18 @@
     try {
       const r = await fetch(`/api/preview?voice=${encodeURIComponent(voice || '')}&text=${encodeURIComponent(text || '')}`).then((x) => x.json());
       if (r.error) return toast('Ошибка: ' + r.error);
-      if (r.audioUrl) { const a = new Audio(r.audioUrl); a.volume = S.volume / 100; a.play(); }
+      if (r.audioUrl) {
+        const a = new Audio(r.audioUrl);
+        let fx = null;
+        if (r.effect && r.effect !== 'none') {
+          previewCtx = previewCtx || new AudioContext();
+          previewCtx.resume();
+          fx = TTSEffects.attach(previewCtx, a, r.effect, S.volume / 100);
+        }
+        if (!fx) a.volume = S.volume / 100;
+        a.onended = () => fx && setTimeout(fx.stop, fx.tail * 1000);
+        a.play();
+      }
       else if (r.browser) {
         const u = new SpeechSynthesisUtterance(r.text);
         const v = speechSynthesis.getVoices().find((x) => x.name === r.browser.voice) || speechSynthesis.getVoices().find((x) => /^ru/i.test(x.lang));
@@ -227,6 +248,10 @@
       sel.value = sel.dataset.key ? (S[sel.dataset.key] || '') : cur;
     };
     fill($('#testVoice'), true);
+    const te = $('#testEffect'); const cur = te.value; te.innerHTML = '';
+    te.append(h('option', { value: '' }, 'эффект голоса'));
+    for (const [k, e] of Object.entries(EFFECTS)) if (k !== 'none') te.append(h('option', { value: k }, e.title));
+    te.value = cur;
     $$('.voiceSelect').forEach((s) => fill(s, s.dataset.withDefault === '1'));
   }
 
@@ -300,10 +325,13 @@
         h('td', {}, h('input', { type: 'checkbox', checked: v.enabled, onchange: set('enabled') })),
         h('td', {}, h('input', { type: 'text', value: v.id, oninput: set('id') })),
         h('td', {}, h('input', { type: 'text', value: (v.aliases || []).join(', '), oninput: (e) => { ensureDraft(); voicesDraft[i].aliases = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } })),
-        h('td', {}, (() => { const s = h('select', { onchange: set('engine') }, h('option', { value: 'edge' }, 'edge'), h('option', { value: 'browser' }, 'browser')); s.value = v.engine; return s; })()),
-        h('td', {}, h('input', { type: 'text', value: v.voice, list: 'edgeVoices', placeholder: v.engine === 'browser' ? 'пусто = любой русский' : 'ru-RU-DmitryNeural', oninput: set('voice') })),
-        h('td', {}, h('input', { type: 'number', value: v.rate, step: 5, oninput: set('rate') })),
-        h('td', {}, h('input', { type: 'number', value: v.pitch, step: 5, oninput: set('pitch') })),
+        h('td', {}, (() => { const s = h('select', { onchange: (e) => { set('engine')(e); renderVoices(); } }, ['edge', 'google', 'browser'].map((x) => h('option', { value: x }, x))); s.value = v.engine; return s; })()),
+        h('td', {}, h('input', { type: 'text', value: v.voice,
+          list: { edge: 'edgeVoices', google: 'googleLangs', browser: 'browserVoices' }[v.engine],
+          placeholder: { edge: 'ru-RU-DmitryNeural', google: 'ru', browser: 'пусто = любой русский' }[v.engine], oninput: set('voice') })),
+        h('td', {}, h('input', { type: 'number', value: v.rate, step: 5, oninput: set('rate'), title: v.engine === 'google' ? 'Google: только «обычно» или «медленно» (≤ −30)' : '' })),
+        h('td', {}, h('input', { type: 'number', value: v.pitch, step: 5, oninput: set('pitch'), disabled: v.engine === 'google', title: v.engine === 'google' ? 'Google не меняет высоту' : '' })),
+        h('td', {}, (() => { const s = h('select', { onchange: set('effect') }, Object.entries(EFFECTS).map(([k, e]) => h('option', { value: k }, e.title))); s.value = v.effect || 'none'; return s; })()),
         h('td', {},
           h('button', { class: 'small', title: 'Прослушать (сначала сохраните изменения)', onclick: () => preview(v.id, `Привет! Я голос ${v.id}.`) }, '🎧'),
           ' ',
@@ -312,11 +340,21 @@
     $('#voicesStatus').textContent = voicesDraft ? 'Есть несохранённые изменения' : '';
   }
   function ensureDraft() { if (!voicesDraft) voicesDraft = JSON.parse(JSON.stringify(S.voices)); $('#voicesStatus').textContent = 'Есть несохранённые изменения'; }
-  $('#addVoiceBtn').onclick = () => { ensureDraft(); voicesDraft.push({ id: 'новый', aliases: [], engine: 'edge', voice: 'ru-RU-DmitryNeural', rate: 0, pitch: 0, enabled: true }); renderVoices(); };
+  $('#addVoiceBtn').onclick = () => { ensureDraft(); voicesDraft.push({ id: 'новый', aliases: [], engine: 'edge', voice: 'ru-RU-DmitryNeural', rate: 0, pitch: 0, effect: 'none', enabled: true }); renderVoices(); };
+  $('#addDefaultsBtn').onclick = () => {
+    if (voicesDraft) return toast('Сначала сохраните или отмените изменения в таблице');
+    send({ type: 'addDefaultVoices' });
+  };
+  function setBrowserVoices(list) {
+    browserVoices = list || [];
+    const dl = $('#browserVoices'); dl.innerHTML = '';
+    for (const v of browserVoices) dl.append(h('option', { value: v.name }, v.lang));
+  }
   $('#saveVoicesBtn').onclick = () => {
     if (!voicesDraft) return toast('Нет изменений');
     const ids = voicesDraft.map((v) => String(v.id).trim().toLowerCase());
     if (ids.some((x) => !x)) return toast('У каждого голоса должно быть имя');
+    if (ids.some((x) => /[+\s\[\]]/.test(x))) return toast('В имени голоса не должно быть пробелов, «+» и скобок');
     if (new Set(ids).size !== ids.length) return toast('Имена голосов должны быть уникальными');
     update({ voices: voicesDraft }); voicesDraft = null; toast('Голоса сохранены');
   };
@@ -349,11 +387,14 @@
     $('#playerUrl').textContent = `${location.origin}/player`;
     const row = (a, b) => h('tr', {}, h('td', {}, a), h('td', {}, b));
     const vc = $('#viewerCmds'); vc.innerHTML = '';
-    vc.append(
+    const add = (el, ...rows) => el.append(...rows.filter(Boolean));
+    add(vc,
       row(`${S.prefix} текст`, 'Озвучить сообщение'),
       row(`${S.prefix} [имя] текст`, 'Озвучить другим голосом (только это сообщение)'),
+      S.allowEffects ? row(`${S.prefix} [имя+эхо] текст`, 'Голос с эффектом на одно сообщение') : null,
       row(`${S.voicesCommand}`, 'Список голосов'),
       row(`${S.voiceCommand} имя`, 'Выбрать свой голос'),
+      S.allowEffects ? row(`${S.voiceCommand} имя+эффект`, 'Голос с эффектом. Эффекты: ' + Object.entries(EFFECTS).filter(([k]) => k !== 'none').map(([, e]) => e.names[0]).join(', ')) : null,
       row(`${S.voiceCommand} случайный`, 'Случайный голос'),
       row(`${S.voiceCommand} сброс`, 'Вернуть голос по умолчанию'),
       row(`${S.voiceCommand}`, 'Узнать свой голос'));

@@ -52,3 +52,12 @@ test('разбор USERNOTICE рейда', () => {
   assert.strictEqual(got.viewers, 15);
   assert.strictEqual(got.raider, 'Raider');
 });
+
+test('длинный текст режется для Google TTS на куски до 190 символов', () => {
+  const { splitForGoogle } = require('../src/tts');
+  const text = 'Привет, это очень длинное сообщение. '.repeat(15);
+  const parts = splitForGoogle(text);
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every((p) => p.length <= 191));
+  assert.strictEqual(parts.join(' ').replace(/\s+/g, ' '), text.trim().replace(/\s+/g, ' '));
+});

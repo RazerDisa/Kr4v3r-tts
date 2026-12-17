@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const defaults = require('./defaults');
+const { EFFECTS, findEffect } = require('./effects');
 
 const DATA_DIR = process.env.TTS_DATA_DIR || path.join(__dirname, '..', 'data');
 const FILE = path.join(DATA_DIR, 'settings.json');
@@ -40,13 +41,14 @@ function sanitizeVoice(v) {
   if (!v || !v.id) return null;
   const clamp = (n, a, b) => Math.min(b, Math.max(a, Number(n) || 0));
   return {
-    id: String(v.id).trim().toLowerCase(),
+    id: String(v.id).replace(/[+\s\[\]]/g, '').toLowerCase(),
     aliases: (Array.isArray(v.aliases) ? v.aliases : String(v.aliases || '').split(','))
       .map((a) => String(a).trim().toLowerCase()).filter(Boolean),
-    engine: v.engine === 'browser' ? 'browser' : 'edge',
+    engine: ['edge', 'google', 'browser'].includes(v.engine) ? v.engine : 'edge',
     voice: String(v.voice || '').trim(),
     rate: clamp(v.rate, -90, 200),
     pitch: clamp(v.pitch, -90, 90),
+    effect: v.effect in EFFECTS ? v.effect : 'none',
     enabled: v.enabled !== false,
   };
 }
@@ -119,10 +121,27 @@ class Settings {
   }
 
   // --- Голоса ---
-  findVoice(name) {
+  /**
+   * Найти голос по имени или синониму. Поддерживает «голос+эффект» (например «дмитрий+эхо»):
+   * тогда возвращается копия голоса с другим эффектом и составным id.
+   */
+  findVoice(name, { allowEffect = this.data.allowEffects } = {}) {
     if (!name) return null;
-    const n = String(name).trim().toLowerCase();
-    return this.data.voices.find((v) => v.enabled && (v.id === n || v.aliases.includes(n))) || null;
+    const [base, fx] = String(name).trim().toLowerCase().split('+').map((x) => x.trim());
+    const v = this.data.voices.find((x) => x.enabled && (x.id === base || x.aliases.includes(base)));
+    if (!v) return null;
+    if (fx === undefined) return v;
+    const effect = findEffect(fx);
+    if (!effect || !allowEffect) return null;
+    return effect === v.effect ? v : { ...v, id: `${v.id}+${EFFECTS[effect].names[0]}`, effect };
+  }
+
+  /** Добавить стандартные голоса, которых нет в списке (после обновления программы) */
+  addMissingDefaultVoices() {
+    const have = new Set(this.data.voices.map((v) => v.id));
+    const add = defaults.voices.filter((v) => !have.has(v.id));
+    if (add.length) this.update({ voices: [...this.data.voices, ...add] });
+    return add.length;
   }
 
   defaultVoice() {

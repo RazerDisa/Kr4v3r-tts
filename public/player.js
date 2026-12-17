@@ -20,7 +20,7 @@
 
   function connect() {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=player`);
-    ws.onopen = () => setStatus('подключено', true);
+    ws.onopen = () => { setStatus('подключено', true); reportVoices(); };
     ws.onclose = () => { setStatus('нет связи с сервером, переподключение…', false); stopCurrent(); setTimeout(connect, 2000); };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
@@ -115,13 +115,26 @@
 
     if (m.audioUrl) {
       const audio = new Audio(m.audioUrl);
-      audio.volume = settings.volume / 100;
-      current.setVolume = (v) => { audio.volume = v; };
-      current.stop = () => { audio.pause(); audio.src = ''; finish(); };
-      audio.onended = () => finish();
-      audio.onerror = () => finish('не удалось воспроизвести аудио');
-      try { await audio.play(); } catch (e) {
-        if (e.name === 'NotAllowedError') askUnlock(() => audio.play().catch(() => finish('браузер блокирует звук')));
+      let fx = null;
+      if (m.effect && m.effect !== 'none') {
+        try {
+          audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+          fx = TTSEffects.attach(audioCtx, audio, m.effect, settings.volume / 100);
+          if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+        } catch (e) { fx = null; send({ type: 'error', message: 'эффект не применился: ' + e.message }); }
+      }
+      if (!fx) audio.volume = settings.volume / 100;
+      current.setVolume = (v) => { if (fx) fx.setVolume(v); else audio.volume = v; };
+      const cleanup = () => { audio.pause(); audio.removeAttribute('src'); if (fx) fx.stop(); };
+      current.stop = () => { cleanup(); finish(); };
+      // эхо и реверберация «звенят» после конца речи — даём им дозвучать
+      audio.onended = () => setTimeout(() => { if (fx) fx.stop(); finish(); }, fx ? fx.tail * 1000 : 0);
+      audio.onerror = () => { cleanup(); finish('не удалось воспроизвести аудио'); };
+      try {
+        await audio.play();
+        if (fx && audioCtx.state !== 'running') askUnlock(() => audioCtx.resume());
+      } catch (e) {
+        if (e.name === 'NotAllowedError') askUnlock(() => { audioCtx && audioCtx.resume(); audio.play().catch(() => finish('браузер блокирует звук')); });
         else finish(e.message);
       }
     } else {
@@ -152,6 +165,14 @@
     unlockEl.onclick = () => { unlockEl.style.display = 'none'; audioCtx && audioCtx.resume(); cb(); };
   }
 
-  if ('speechSynthesis' in window) speechSynthesis.getVoices();
+  function reportVoices() {
+    if (!('speechSynthesis' in window)) return;
+    const list = speechSynthesis.getVoices().map((v) => ({ name: v.name, lang: v.lang }));
+    if (list.length) send({ type: 'browserVoices', voices: list });
+  }
+  if ('speechSynthesis' in window) {
+    speechSynthesis.getVoices();
+    speechSynthesis.addEventListener('voiceschanged', reportVoices);
+  }
   connect();
 })();
