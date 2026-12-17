@@ -1,0 +1,164 @@
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const { Settings } = require('./settings');
+const { App } = require('./app');
+const { listEdgeVoices, synthesizeEdge } = require('./tts');
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
+const PUBLIC = path.join(__dirname, '..', 'public');
+
+const settings = new Settings();
+const app = new App(settings);
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+function sendJson(res, code, data) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+const previewCache = new Map();
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+
+  // mp3 для плеера
+  const audioMatch = p.match(/^\/audio\/([\w-]+)\.mp3$/);
+  if (audioMatch) {
+    const buf = app.audio.get(audioMatch[1]) || previewCache.get(audioMatch[1]);
+    if (!buf) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+    return res.end(buf);
+  }
+
+  if (p === '/api/edge-voices') {
+    try { return sendJson(res, 200, await listEdgeVoices()); } catch (e) { return sendJson(res, 502, { error: e.message }); }
+  }
+
+  // предпрослушка голоса в панели (не попадает в очередь и на стрим)
+  if (p === '/api/preview') {
+    const v = settings.findVoice(url.searchParams.get('voice')) || settings.defaultVoice();
+    const text = (url.searchParams.get('text') || 'Привет! Так звучит этот голос.').slice(0, 300);
+    if (!v) return sendJson(res, 400, { error: 'нет голоса' });
+    if (v.engine !== 'edge') return sendJson(res, 200, { browser: { voice: v.voice, rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch }, text });
+    try {
+      const buf = await synthesizeEdge(text, v.voice, { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch });
+      const id = 'preview-' + Date.now();
+      previewCache.set(id, buf);
+      setTimeout(() => previewCache.delete(id), 120000);
+      return sendJson(res, 200, { audioUrl: `/audio/${id}.mp3` });
+    } catch (e) {
+      return sendJson(res, 502, { error: e.message });
+    }
+  }
+
+  let file = p === '/' ? 'panel.html' : p === '/player' || p === '/overlay' ? 'player.html' : p.slice(1);
+  const full = path.normalize(path.join(PUBLIC, file));
+  if (!full.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(full, (err, data) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Не найдено'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+// ---------------- WebSocket: панель и плееры ----------------
+const wss = new WebSocketServer({ server, path: '/ws' });
+const panels = new Set();
+const players = new Set();
+
+const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
+const toPanels = (msg) => panels.forEach((ws) => send(ws, msg));
+const toPlayers = (msg) => players.forEach((ws) => send(ws, msg));
+
+function playerSettings() {
+  const s = settings.data;
+  return { volume: s.volume, chime: s.chime, alertChime: s.alertChime, showSubtitles: s.showSubtitles, maxDuration: s.maxDuration };
+}
+
+app.on('state', () => toPanels({ type: 'state', state: app.state() }));
+app.on('log', (entry) => toPanels({ type: 'log', entry }));
+app.on('settings', () => {
+  toPanels({ type: 'settings', settings: settings.public() });
+  toPlayers({ type: 'settings', settings: playerSettings() });
+});
+app.on('player', (msg) => toPlayers(msg));
+
+wss.on('connection', (ws, req) => {
+  // принимаем подключения только со своего компьютера/страниц этого сервера
+  const origin = req.headers.origin;
+  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin) && process.env.ALLOW_REMOTE !== '1') {
+    ws.close(1008, 'forbidden origin');
+    return;
+  }
+  const role = new URL(req.url, 'http://localhost').searchParams.get('role');
+  if (role === 'player') {
+    players.add(ws);
+    send(ws, { type: 'settings', settings: playerSettings() });
+    app.setPlayers(players.size);
+    // если сейчас что-то играет (например, плеер перезагрузили) — ничего не делаем, setPlayers вернёт его в очередь
+    ws.on('message', (raw) => {
+      let m; try { m = JSON.parse(raw); } catch { return; }
+      if (m.type === 'ended') app.finish(m.id);
+      if (m.type === 'error') app.log('error', `Плеер: ${m.message}`);
+    });
+    ws.on('close', () => { players.delete(ws); app.setPlayers(players.size); });
+    return;
+  }
+
+  panels.add(ws);
+  send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, voices: settings.data.voices });
+  ws.on('close', () => panels.delete(ws));
+  ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    switch (m.type) {
+      case 'update': settings.update(m.patch); break;
+      case 'reset': settings.reset(); break;
+      case 'skip': app.skip(); break;
+      case 'clear': app.clearQueue(); break;
+      case 'remove': app.removeItem(m.id); break;
+      case 'front': app.moveToFront(m.id); break;
+      case 'replay': app.replay(m.id); break;
+      case 'ban': app.banUser(String(m.login || '').toLowerCase()); break;
+      case 'reconnect': app.connectChat(); break;
+      case 'setUserVoice': settings.setUserVoice(String(m.login).toLowerCase(), m.voiceId || null); app.emit('settings'); break;
+      case 'test': {
+        const r = app.enqueue({
+          text: String(m.text || ''), login: 'test', displayName: m.displayName || 'Тест',
+          voiceId: m.voiceId || null, source: 'test', bypassLimit: true,
+        });
+        if (!r.ok) send(ws, { type: 'toast', text: `Не добавлено: ${r.reason}` });
+        break;
+      }
+      case 'testAlert': {
+        // имитация события Twitch — проходит тот же путь, что и настоящее
+        const samples = {
+          sub: { kind: 'sub', login: 'test', displayName: 'Тест', tier: '1' },
+          resub: { kind: 'resub', login: 'test', displayName: 'Тест', months: 12, tier: '1', text: 'Год с вами, спасибо за стримы!' },
+          subgift: { kind: 'subgift', login: 'test', displayName: 'Тест', recipient: 'Счастливчик' },
+          submysterygift: { kind: 'submysterygift', login: 'test', displayName: 'Тест', giftCount: 5 },
+          raid: { kind: 'raid', login: 'test', displayName: 'Тест', raider: 'Тест', viewers: 42 },
+        };
+        if (samples[m.kind]) app.onUserNotice({ emotes: '', text: '', ...samples[m.kind] });
+        break;
+      }
+      default: break;
+    }
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log('');
+  console.log('  Twitch TTS запущен');
+  console.log(`  Панель управления:   http://localhost:${PORT}/`);
+  console.log(`  Источник для OBS:    http://localhost:${PORT}/player`);
+  console.log('');
+  app.connectChat();
+});
+
+process.on('unhandledRejection', (e) => console.error('[unhandled]', e));

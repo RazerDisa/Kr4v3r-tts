@@ -1,0 +1,16 @@
+{
+  "name": "twitch-tts",
+  "version": "1.0.0",
+  "description": "Озвучка сообщений из чата Twitch для стрима (OBS)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "dependencies": {
+    "msedge-tts": "^2.1.1",
+    "ws": "^8.18.0"
+  }
+}

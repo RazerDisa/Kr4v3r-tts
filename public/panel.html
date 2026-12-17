@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twitch TTS — панель</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header>
+  <h1>Twitch TTS</h1>
+  <div class="badges">
+    <span id="chatBadge" class="badge">Twitch: —</span>
+    <span id="playerBadge" class="badge">Плеер: —</span>
+  </div>
+  <nav>
+    <button data-tab="main" class="active">Управление</button>
+    <button data-tab="settings">Настройки</button>
+    <button data-tab="voices">Голоса</button>
+    <button data-tab="help">Справка</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ======== Управление ======== -->
+  <section id="tab-main" class="tab active">
+    <div class="grid">
+      <div class="card">
+        <h2>Пульт</h2>
+        <div class="row toggles">
+          <label class="switch"><input type="checkbox" data-key="enabled"><span></span> Приём сообщений</label>
+          <label class="switch"><input type="checkbox" data-key="paused"><span></span> Пауза</label>
+        </div>
+        <div class="slider">
+          <label>Громкость <b id="volumeVal"></b></label>
+          <input type="range" min="0" max="100" data-key="volume">
+        </div>
+        <div class="slider">
+          <label>Скорость <b id="rateVal"></b></label>
+          <input type="range" min="-50" max="100" step="5" data-key="rate">
+        </div>
+        <div class="slider">
+          <label>Высота голоса <b id="pitchVal"></b></label>
+          <input type="range" min="-50" max="50" step="5" data-key="pitch">
+        </div>
+        <div class="row">
+          <button id="skipBtn" class="warn">⏭ Пропустить</button>
+          <button id="clearBtn" class="danger">🗑 Очистить очередь</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Сейчас звучит</h2>
+        <div id="current" class="current empty">Тишина</div>
+        <h2>Тест</h2>
+        <div class="test">
+          <input id="testText" placeholder="Текст для проверки" value="Привет, чат! Это проверка озвучки.">
+          <select id="testVoice"></select>
+          <button id="testBtn">▶ В очередь</button>
+          <button id="previewBtn" title="Прослушать только в этой вкладке, не на стриме">🎧</button>
+        </div>
+        <p class="hint">«В очередь» — прозвучит на стриме через плеер. 🎧 — послушать только у себя.</p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Очередь <span id="queueCount" class="count"></span></h2>
+        <ul id="queue" class="list"></ul>
+      </div>
+      <div class="card">
+        <h2>История</h2>
+        <ul id="history" class="list"></ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Журнал событий</h2>
+      <div class="row filters">
+        <label><input type="checkbox" class="logFilter" value="accept" checked> принято</label>
+        <label><input type="checkbox" class="logFilter" value="reject" checked> отклонено</label>
+        <label><input type="checkbox" class="logFilter" value="system" checked> система</label>
+        <label><input type="checkbox" class="logFilter" value="error" checked> ошибки</label>
+      </div>
+      <ul id="log" class="log"></ul>
+    </div>
+  </section>
+
+  <!-- ======== Настройки ======== -->
+  <section id="tab-settings" class="tab">
+    <div id="settingsForm" class="grid"></div>
+    <div class="row"><button id="resetBtn" class="danger">Сбросить настройки по умолчанию</button></div>
+  </section>
+
+  <!-- ======== Голоса ======== -->
+  <section id="tab-voices" class="tab">
+    <div class="card">
+      <h2>Голоса</h2>
+      <p class="hint">
+        <b>Имя</b> — то, что зрители пишут в <code>!голос имя</code>. <b>Движок edge</b> — нейронные голоса Microsoft (нужен интернет),
+        <b>browser</b> — голоса браузера/Windows. Скорость и высота голоса складываются с общими — так делаются «бурундук» или «демон».
+      </p>
+      <table class="voices">
+        <thead><tr><th>Вкл</th><th>Имя</th><th>Синонимы (через запятую)</th><th>Движок</th><th>Голос</th><th>Скорость %</th><th>Высота Гц</th><th></th></tr></thead>
+        <tbody id="voicesBody"></tbody>
+      </table>
+      <datalist id="edgeVoices"></datalist>
+      <div class="row">
+        <button id="addVoiceBtn">+ Добавить голос</button>
+        <button id="saveVoicesBtn" class="primary">Сохранить голоса</button>
+        <button id="loadEdgeBtn">Загрузить список голосов Edge</button>
+        <span id="voicesStatus" class="hint"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Голоса зрителей</h2>
+      <p class="hint">Кто какой голос выбрал командой. Можно поменять или сбросить.</p>
+      <ul id="userVoices" class="list"></ul>
+    </div>
+  </section>
+
+  <!-- ======== Справка ======== -->
+  <section id="tab-help" class="tab">
+    <div class="grid">
+      <div class="card">
+        <h2>Подключение к OBS</h2>
+        <ol>
+          <li>Укажите канал во вкладке «Настройки».</li>
+          <li>В OBS: <b>Источники → + → Браузер</b>.</li>
+          <li>URL: <code id="playerUrl"></code>, ширина 1920, высота 1080.</li>
+          <li>Отметьте <b>«Управлять аудио через OBS»</b> — громкость озвучки появится в микшере OBS отдельной дорожкой.</li>
+          <li>Добавьте <code>?clean</code> к адресу, чтобы скрыть служебную плашку «нет связи».</li>
+        </ol>
+        <p class="hint">Открывайте плеер только в одном месте, иначе сообщения будут звучать дважды.</p>
+      </div>
+      <div class="card">
+        <h2>Команды зрителей</h2>
+        <table class="cmds" id="viewerCmds"></table>
+        <h2>Команды модераторов</h2>
+        <table class="cmds" id="modCmds"></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<script src="panel.js"></script>
+</body>
+</html>
