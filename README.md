@@ -46,6 +46,11 @@ npm run dist     # собрать установщик (на Windows; на Linux
 npm test
 ```
 
+В `package.json` (раздел `overrides`) и `.npmrc` подменены зависимости electron-builder, чтобы убрать устаревшие пакеты:
+`@electron/asar` 4 (новый glob вместо glob@7 и inflight) и `global-agent` 4 (без boolean). Кроме того, npm не ставит
+необязательный модуль Squirrel (вместе с ним уходят temp и rimraf@2). Когда electron-builder сам перейдёт на эти версии,
+подмены можно убрать.
+
 ## Команды зрителей
 
 | Команда | Что делает |

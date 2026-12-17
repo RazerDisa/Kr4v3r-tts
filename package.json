@@ -63,5 +63,9 @@
       "deleteAppDataOnUninstall": false,
       "artifactName": "Kr4v3r-TTS-Setup-${version}.${ext}"
     }
+  },
+  "overrides": {
+    "global-agent": "^4.1.10",
+    "@electron/asar": "^4.3.4"
   }
 }
