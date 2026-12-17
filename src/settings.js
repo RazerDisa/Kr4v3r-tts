@@ -46,6 +46,7 @@ function sanitizeVoice(v) {
       .map((a) => String(a).trim().toLowerCase()).filter(Boolean),
     engine: ['edge', 'google', 'browser'].includes(v.engine) ? v.engine : 'edge',
     voice: String(v.voice || '').trim(),
+    voiceEn: String(v.voiceEn || '').trim(), // голос для английского (пусто = подобрать автоматически)
     rate: clamp(v.rate, -90, 200),
     pitch: clamp(v.pitch, -90, 90),
     effect: v.effect in EFFECTS ? v.effect : 'none',

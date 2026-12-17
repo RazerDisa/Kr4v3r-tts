@@ -143,21 +143,12 @@
   }
 
   function speakBrowser(m, finish) {
-    if (!('speechSynthesis' in window)) return finish('Web Speech API недоступен в этом браузере');
-    const u = new SpeechSynthesisUtterance(m.speech);
     const b = m.browser || {};
-    const voices = speechSynthesis.getVoices();
-    const v = (b.voice && voices.find((x) => x.name === b.voice))
-      || voices.find((x) => /^ru/i.test(x.lang)) || null;
-    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ru-RU';
-    u.volume = settings.volume / 100;
-    u.rate = Math.min(3, Math.max(0.3, 1 + (b.rate || 0) / 100));
-    u.pitch = Math.min(2, Math.max(0, 1 + (b.pitch || 0) / 60));
-    u.onend = () => finish();
-    u.onerror = (e) => finish(e.error === 'interrupted' || e.error === 'canceled' ? null : 'ошибка синтеза браузера: ' + e.error);
-    current.stop = () => { speechSynthesis.cancel(); finish(); };
+    const segments = b.segments && b.segments.length ? b.segments : [{ lang: 'ru', voice: '', text: m.speech }];
     // громкость Web Speech нельзя поменять на лету — применится к следующему сообщению
-    speechSynthesis.speak(u);
+    const stop = TTSSpeech.speak(segments, { rate: b.rate, pitch: b.pitch, volume: settings.volume / 100 },
+      () => finish(), (err) => finish(err));
+    current.stop = () => { stop(); finish(); };
   }
 
   function askUnlock(cb) {

@@ -50,6 +50,7 @@
     ] },
     { title: 'Чтение', fields: [
       { key: 'defaultVoice', label: 'Голос по умолчанию', type: 'voice' },
+      { key: 'detectLanguage', label: 'Русский + английский', type: 'bool', desc: 'Английские слова читаются английским голосом, русские — русским. Настраивается во вкладке «Голоса».' },
       { key: 'readUsername', label: 'Читать ник', type: 'bool' },
       { key: 'usernameTemplate', label: 'Шаблон', type: 'text', desc: '{user} — ник, {text} — сообщение.' },
       { key: 'chime', label: 'Звук перед сообщением', type: 'bool' },
@@ -170,11 +171,7 @@
         a.play();
       }
       else if (r.browser) {
-        const u = new SpeechSynthesisUtterance(r.text);
-        const v = speechSynthesis.getVoices().find((x) => x.name === r.browser.voice) || speechSynthesis.getVoices().find((x) => /^ru/i.test(x.lang));
-        if (v) u.voice = v; u.lang = v ? v.lang : 'ru-RU';
-        u.rate = 1 + r.browser.rate / 100; u.pitch = Math.min(2, Math.max(0, 1 + r.browser.pitch / 60)); u.volume = S.volume / 100;
-        speechSynthesis.speak(u);
+        TTSSpeech.speak(r.browser.segments, { rate: r.browser.rate, pitch: r.browser.pitch, volume: S.volume / 100 }, () => {}, (e) => toast(e));
       }
     } catch (e) { toast('Ошибка: ' + e.message); }
   }
@@ -329,18 +326,22 @@
         h('td', {}, h('input', { type: 'text', value: v.voice,
           list: { edge: 'edgeVoices', google: 'googleLangs', browser: 'browserVoices' }[v.engine],
           placeholder: { edge: 'ru-RU-DmitryNeural', google: 'ru', browser: 'пусто = любой русский' }[v.engine], oninput: set('voice') })),
+        h('td', {}, h('input', { type: 'text', value: v.voiceEn || '',
+          list: { edge: 'edgeVoices', google: 'googleLangs', browser: 'browserVoices' }[v.engine],
+          placeholder: v.engine === 'edge' && /Multilingual/i.test(v.voice) ? 'сам читает оба языка' : 'авто',
+          title: 'Каким голосом читать английские слова. Пусто — подобрать автоматически', oninput: set('voiceEn') })),
         h('td', {}, h('input', { type: 'number', value: v.rate, step: 5, oninput: set('rate'), title: v.engine === 'google' ? 'Google: только «обычно» или «медленно» (≤ −30)' : '' })),
         h('td', {}, h('input', { type: 'number', value: v.pitch, step: 5, oninput: set('pitch'), disabled: v.engine === 'google', title: v.engine === 'google' ? 'Google не меняет высоту' : '' })),
         h('td', {}, (() => { const s = h('select', { onchange: set('effect') }, Object.entries(EFFECTS).map(([k, e]) => h('option', { value: k }, e.title))); s.value = v.effect || 'none'; return s; })()),
         h('td', {},
-          h('button', { class: 'small', title: 'Прослушать (сначала сохраните изменения)', onclick: () => preview(v.id, `Привет! Я голос ${v.id}.`) }, '🎧'),
+          h('button', { class: 'small', title: 'Прослушать (сначала сохраните изменения)', onclick: () => preview(v.id, `Привет! Я голос ${v.id}. And I can speak English too!`) }, '🎧'),
           ' ',
           h('button', { class: 'small danger', title: 'Удалить', onclick: () => { ensureDraft(); voicesDraft.splice(i, 1); renderVoices(); } }, '✕'))));
     });
     $('#voicesStatus').textContent = voicesDraft ? 'Есть несохранённые изменения' : '';
   }
   function ensureDraft() { if (!voicesDraft) voicesDraft = JSON.parse(JSON.stringify(S.voices)); $('#voicesStatus').textContent = 'Есть несохранённые изменения'; }
-  $('#addVoiceBtn').onclick = () => { ensureDraft(); voicesDraft.push({ id: 'новый', aliases: [], engine: 'edge', voice: 'ru-RU-DmitryNeural', rate: 0, pitch: 0, effect: 'none', enabled: true }); renderVoices(); };
+  $('#addVoiceBtn').onclick = () => { ensureDraft(); voicesDraft.push({ id: 'новый', aliases: [], engine: 'edge', voice: 'ru-RU-DmitryNeural', voiceEn: '', rate: 0, pitch: 0, effect: 'none', enabled: true }); renderVoices(); };
   $('#addDefaultsBtn').onclick = () => {
     if (voicesDraft) return toast('Сначала сохраните или отмените изменения в таблице');
     send({ type: 'addDefaultVoices' });

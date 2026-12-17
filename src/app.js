@@ -2,7 +2,7 @@
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const { TwitchChat } = require('./twitch');
-const { synthesize } = require('./tts');
+const { synthesize, plan } = require('./tts');
 const { EFFECTS } = require('./effects');
 const { cleanMessage, removeEmotes } = require('./textfilter');
 
@@ -420,7 +420,8 @@ class App extends EventEmitter {
   speechText(item) {
     const s = this.settings.data;
     if (!s.readUsername || item.alert) return item.text;
-    return (s.usernameTemplate || '{text}').replace('{user}', item.displayName).replace('{text}', item.text);
+    const name = String(item.displayName).replace(/_+/g, ' ').trim();
+    return (s.usernameTemplate || '{text}').replace('{user}', name).replace('{text}', item.text);
   }
 
   voiceParams(item) {
@@ -438,7 +439,7 @@ class App extends EventEmitter {
     if (item._prep) return item._prep;
     const { voice, rate, pitch } = this.voiceParams(item);
     if (!voice || voice.engine === 'browser') { item._prep = Promise.resolve(null); return item._prep; }
-    item._prep = synthesize(this.speechText(item), voice, { rate, pitch })
+    item._prep = synthesize(this.speechText(item), voice, { rate, pitch, detect: this.settings.get('detectLanguage') })
       .then((buf) => { this.audio.set(item.id, buf); return true; })
       .catch((e) => { this.log('error', `Синтез «${voice.id}» (${voice.engine}) не удался: ${e.message}. Использую голос браузера.`); return false; });
     return item._prep;
@@ -475,7 +476,12 @@ class App extends EventEmitter {
       effect: voice?.effect || 'none',
     };
     if (ok) msg.audioUrl = `/audio/${item.id}.mp3`;
-    else msg.browser = { voice: voice?.engine === 'browser' ? voice.voice : '', rate, pitch };
+    else {
+      // голос браузера (или запасной вариант, если синтез на сервере не удался):
+      // плеер читает куски по очереди, каждый голосом своего языка
+      const bv = voice?.engine === 'browser' ? voice : { engine: 'browser', voice: '', voiceEn: '' };
+      msg.browser = { rate, pitch, segments: plan(msg.speech, bv, s.detectLanguage) };
+    }
     this.emit('player', msg);
     this.prefetch();
     clearTimeout(this.safetyTimer);

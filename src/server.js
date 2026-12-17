@@ -5,7 +5,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Settings } = require('./settings');
 const { App } = require('./app');
-const { listEdgeVoices, synthesize } = require('./tts');
+const { listEdgeVoices, synthesize, plan } = require('./tts');
 const { EFFECTS } = require('./effects');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -44,11 +44,12 @@ const server = http.createServer(async (req, res) => {
   // предпрослушка голоса в панели (не попадает в очередь и на стрим)
   if (p === '/api/preview') {
     const v = settings.findVoice(url.searchParams.get('voice')) || settings.defaultVoice();
-    const text = (url.searchParams.get('text') || 'Привет! Так звучит этот голос.').slice(0, 300);
+    const text = (url.searchParams.get('text') || 'Привет! Так звучит этот голос. And this is how it sounds in English.').slice(0, 300);
     if (!v) return sendJson(res, 400, { error: 'нет голоса' });
-    if (v.engine === 'browser') return sendJson(res, 200, { browser: { voice: v.voice, rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch }, text, effect: v.effect });
+    const detect = settings.get('detectLanguage');
+    if (v.engine === 'browser') return sendJson(res, 200, { browser: { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch, segments: plan(text, v, detect) }, effect: v.effect });
     try {
-      const buf = await synthesize(text, v, { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch });
+      const buf = await synthesize(text, v, { rate: settings.get('rate') + v.rate, pitch: settings.get('pitch') + v.pitch, detect });
       const id = 'preview-' + Date.now();
       previewCache.set(id, buf);
       setTimeout(() => previewCache.delete(id), 120000);

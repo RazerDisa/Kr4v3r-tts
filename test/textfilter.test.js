@@ -61,3 +61,40 @@ test('длинный текст режется для Google TTS на куски
   assert.ok(parts.every((p) => p.length <= 191));
   assert.strictEqual(parts.join(' ').replace(/\s+/g, ' '), text.trim().replace(/\s+/g, ' '));
 });
+
+test('текст делится на русские и английские куски', () => {
+  const { splitByLanguage } = require('../src/lang');
+  assert.deepStrictEqual(splitByLanguage('Привет чат! Let\'s go, это 100% win'), [
+    { lang: 'ru', text: 'Привет чат!' }, { lang: 'en', text: 'Let\'s go,' }, { lang: 'ru', text: 'это 100%' }, { lang: 'en', text: 'win' },
+  ]);
+  // «пpивет» с латинской p читается как русское слово
+  assert.deepStrictEqual(splitByLanguage('пpивет'), [{ lang: 'ru', text: 'привет' }]);
+  // спам с постоянным переключением читается одним языком
+  assert.strictEqual(splitByLanguage('да yes '.repeat(10)).length, 1);
+});
+
+test('каждому голосу подбирается голос для русского и английского', () => {
+  const { plan, voiceForLang } = require('../src/tts');
+  const { defaults } = require('../src/settings');
+  for (const v of defaults.voices) {
+    const ru = voiceForLang({ voiceEn: '', ...v }, 'ru');
+    const en = voiceForLang({ voiceEn: '', ...v }, 'en');
+    if (v.engine === 'edge') {
+      assert.match(ru, /^(ru|uk|kk)-|Multilingual/, `${v.id}: русский голос ${ru}`);
+      assert.match(en, /^en-|Multilingual/, `${v.id}: английский голос ${en}`);
+    }
+    if (v.engine === 'google') { assert.strictEqual(ru, 'ru'); assert.strictEqual(en, 'en'); }
+  }
+  const dm = defaults.voices.find((v) => v.id === 'дмитрий');
+  assert.deepStrictEqual(plan('Привет, hello world!', dm).map((p) => p.voice), ['ru-RU-DmitryNeural', 'en-US-GuyNeural']);
+  const emma = defaults.voices.find((v) => v.id === 'эмма');
+  assert.strictEqual(plan('Привет, hello world!', emma).length, 1, 'мультиязычный голос читает всё одним запросом');
+  const sv = defaults.voices.find((v) => v.id === 'светлана');
+  assert.strictEqual(plan('hi', { ...sv, voiceEn: 'en-GB-SoniaNeural' })[0].voice, 'en-GB-SoniaNeural');
+  assert.strictEqual(voiceForLang(sv, 'en'), 'en-US-JennyNeural');
+});
+
+test('голос браузера без имени тоже переключается между языками', () => {
+  const { plan } = require('../src/tts');
+  assert.deepStrictEqual(plan('Привет! Hello', { engine: 'browser', voice: '', voiceEn: '' }).map((p) => p.lang), ['ru', 'en']);
+});

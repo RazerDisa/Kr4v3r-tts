@@ -1,6 +1,7 @@
 'use strict';
 // Синтез речи нейронными голосами Microsoft Edge (бесплатно, без ключей).
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+const { splitByLanguage } = require('./lang');
 
 const escapeXml = (s) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const signed = (n, unit) => `${n >= 0 ? '+' : ''}${Math.round(n)}${unit}`;
@@ -80,11 +81,57 @@ async function synthesizeGoogle(text, lang = 'ru', { rate = 0, timeoutMs = 15000
   return buf;
 }
 
-/** Синтез по описанию голоса. null — голос синтезируется в браузере (engine: browser). */
-async function synthesize(text, voice, { rate = 0, pitch = 0 } = {}) {
-  if (voice.engine === 'edge') return synthesizeEdge(text, voice.voice, { rate, pitch });
-  if (voice.engine === 'google') return synthesizeGoogle(text, voice.voice, { rate });
-  return null;
+// ---------------- Русский + английский ----------------
+// Голос, которым читается кусок текста на нужном языке.
+// Мультиязычные голоса Edge читают оба языка сами; остальным подбирается «напарник».
+const FEMALE = /Svetlana|Dariya|Polina|Aigul|Jenny|Aria|Emma|Ava|Seraphina|Vivienne|Thalita|Sonia|Libby|Natasha|Michelle|Elvira|Katja|Denise|Elsa|Isabella|Nanami|SunHi|Xiaoxiao|Xiaoyi|Clara|Zofia|Emel|Hiu|Francisca|Sabela|Paulina|Salma/i;
+const CYRILLIC_LOCALES = /^(ru|uk|be|kk|bg|sr|mk|ky|tg|mn)(-|$)/i;
+
+function voiceForLang(v, lang) {
+  if (v.engine === 'edge') {
+    const name = v.voice;
+    if (/Multilingual/i.test(name)) return name;
+    if (lang === 'en') {
+      if (v.voiceEn) return v.voiceEn;
+      if (/^en-/i.test(name)) return name;
+      return FEMALE.test(name) ? 'en-US-JennyNeural' : 'en-US-GuyNeural';
+    }
+    if (CYRILLIC_LOCALES.test(name)) return name;
+    return FEMALE.test(name) ? 'ru-RU-SvetlanaNeural' : 'ru-RU-DmitryNeural';
+  }
+  if (v.engine === 'google') {
+    const code = v.voice || 'ru';
+    if (lang === 'en') return v.voiceEn || (/^en/i.test(code) ? code : 'en');
+    return CYRILLIC_LOCALES.test(code) ? code : 'ru';
+  }
+  // browser — имя голоса браузера (пусто = любой голос нужного языка, выбирает плеер)
+  return lang === 'en' ? (v.voiceEn || '') : (v.voice || '');
 }
 
-module.exports = { synthesize, synthesizeEdge, synthesizeGoogle, splitForGoogle, listEdgeVoices, escapeXml };
+/** Разбить текст на куски с голосами; соседние куски с одним голосом склеиваются */
+function plan(text, voice, detect = true) {
+  const segs = detect ? splitByLanguage(text) : [{ lang: 'ru', text }];
+  const out = [];
+  for (const sg of segs) {
+    const name = voiceForLang(voice, sg.lang);
+    const last = out[out.length - 1];
+    // пустое имя (браузер: «любой голос языка») склеивается только с тем же языком
+    if (last && last.voice === name && (name || last.lang === sg.lang)) last.text += ' ' + sg.text;
+    else out.push({ lang: sg.lang, voice: name, text: sg.text });
+  }
+  return out;
+}
+
+/** Синтез по описанию голоса. null — голос синтезируется в браузере (engine: browser). */
+async function synthesize(text, voice, { rate = 0, pitch = 0, detect = true } = {}) {
+  if (voice.engine === 'browser') return null;
+  const parts = plan(text, voice, detect);
+  if (!parts.length) throw new Error('нечего озвучивать');
+  // куски синтезируются параллельно, mp3 одного формата просто склеиваются
+  const bufs = await Promise.all(parts.map((pt) => (voice.engine === 'edge'
+    ? synthesizeEdge(pt.text, pt.voice, { rate, pitch })
+    : synthesizeGoogle(pt.text, pt.voice, { rate }))));
+  return Buffer.concat(bufs);
+}
+
+module.exports = { synthesize, plan, voiceForLang, synthesizeEdge, synthesizeGoogle, splitForGoogle, listEdgeVoices, escapeXml };

@@ -76,3 +76,4 @@ input[type=checkbox] { accent-color: var(--accent); }
 code { background: #0e0e10; padding: 1px 6px; border-radius: 4px; color: var(--accent2); }
 #toast { position: fixed; bottom: 20px; right: 20px; background: var(--accent); color: #fff; padding: 10px 16px; border-radius: 8px; opacity: 0; transition: .3s; pointer-events: none; }
 #toast.show { opacity: 1; }
+.voices td:last-child { white-space: nowrap; }

@@ -54,7 +54,7 @@
         <div id="current" class="current empty">Тишина</div>
         <h2>Тест</h2>
         <div class="test">
-          <input id="testText" placeholder="Текст для проверки" value="Привет, чат! Это проверка озвучки.">
+          <input id="testText" placeholder="Текст для проверки" value="Привет, чат! Это проверка озвучки. Let's go, GG!">
           <select id="testVoice"></select>
           <select id="testEffect" title="Эффект"></select>
           <button id="testBtn">▶ В очередь</button>
@@ -102,10 +102,12 @@
         <b>google</b> — голос Google Переводчика (в поле «Голос» — код языка: ru, uk, en, ja…),
         <b>browser</b> — голоса браузера/Windows, работает без интернета (список подтянется из открытого плеера).
         Скорость и высота складываются с общими, эффект накладывается в плеере — так делаются «бурундук», «демон», «рация».
-        Зрители могут добавить эффект к любому голосу через плюс: <code>!голос дмитрий+эхо</code>.
+        Зрители могут добавить эффект к любому голосу через плюс: <code>!голос дмитрий+эхо</code>.<br>
+        <b>Русский и английский:</b> английские слова в сообщении читает «голос для английского». Если поле пустое, он подбирается сам:
+        мультиязычные голоса читают оба языка, остальным достаётся английский напарник того же пола (Дмитрий → Guy, Светлана → Jenny).
       </p>
       <table class="voices">
-        <thead><tr><th>Вкл</th><th>Имя</th><th>Синонимы (через запятую)</th><th>Движок</th><th>Голос</th><th>Скорость %</th><th>Высота Гц</th><th>Эффект</th><th></th></tr></thead>
+        <thead><tr><th>Вкл</th><th>Имя</th><th>Синонимы (через запятую)</th><th>Движок</th><th>Голос</th><th>Голос для английского</th><th>Скорость %</th><th>Высота Гц</th><th>Эффект</th><th></th></tr></thead>
         <tbody id="voicesBody"></tbody>
       </table>
       <datalist id="edgeVoices"></datalist>
@@ -158,6 +160,7 @@
 
 <div id="toast"></div>
 <script src="effects.js"></script>
+<script src="speech.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>
