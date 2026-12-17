@@ -165,13 +165,38 @@ wss.on('connection', (ws, req) => {
   });
 });
 
-server.listen(PORT, HOST, () => {
-  console.log('');
-  console.log('  Twitch TTS запущен');
-  console.log(`  Панель управления:   http://localhost:${PORT}/`);
-  console.log(`  Источник для OBS:    http://localhost:${PORT}/player`);
-  console.log('');
-  app.connectChat();
-});
+/** Запустить сервер. Используется и из консоли (npm start), и из приложения для Windows. */
+function start() {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(PORT, HOST, () => {
+      server.off('error', reject);
+      app.connectChat();
+      resolve({ port: PORT, panelUrl: `http://localhost:${PORT}/`, playerUrl: `http://localhost:${PORT}/player` });
+    });
+  });
+}
+
+function stop() {
+  app.chat.disconnect();
+  clearInterval(app.tickTimer);
+  for (const ws of wss.clients) ws.terminate();
+  return new Promise((r) => server.close(() => r()));
+}
 
 process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
+
+if (require.main === module) {
+  start().then(({ panelUrl, playerUrl }) => {
+    console.log('');
+    console.log('  Twitch TTS запущен');
+    console.log(`  Панель управления:   ${panelUrl}`);
+    console.log(`  Источник для OBS:    ${playerUrl}`);
+    console.log('');
+  }).catch((e) => {
+    console.error(e.code === 'EADDRINUSE' ? `Порт ${PORT} занят — возможно, программа уже запущена.` : e.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { start, stop, app, settings, PORT };
