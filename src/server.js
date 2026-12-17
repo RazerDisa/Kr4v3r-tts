@@ -7,6 +7,7 @@ const { Settings } = require('./settings');
 const { App } = require('./app');
 const { listEdgeVoices, synthesize, plan } = require('./tts');
 const { EFFECTS } = require('./effects');
+const piper = require('./piper');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -33,8 +34,32 @@ const server = http.createServer(async (req, res) => {
   if (audioMatch) {
     const buf = app.audio.get(audioMatch[1]) || previewCache.get(audioMatch[1]);
     if (!buf) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+    const type = buf.toString('ascii', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg';
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
     return res.end(buf);
+  }
+
+  // ---- Piper ----
+  if (p === '/api/piper/status') return sendJson(res, 200, piper.status());
+  if (p === '/api/piper/catalog') {
+    try { return sendJson(res, 200, await piper.catalog()); } catch (e) { return sendJson(res, 502, { error: e.message }); }
+  }
+  if (p === '/api/piper/upload' && req.method === 'POST') {
+    // загрузка своего файла голоса — только со страниц этой программы
+    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    const fileName = url.searchParams.get('name') || '';
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > 400 * 1048576) return sendJson(res, 413, { error: 'файл больше 400 МБ' });
+      chunks.push(c);
+    }
+    try {
+      const r = piper.saveUpload(fileName, Buffer.concat(chunks));
+      broadcastPiper();
+      return sendJson(res, 200, r);
+    } catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
 
   if (p === '/api/edge-voices') {
@@ -92,10 +117,36 @@ app.on('settings', () => {
 });
 app.on('player', (msg) => toPlayers(msg));
 
+function isLocalOrigin(origin) {
+  return !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin) || process.env.ALLOW_REMOTE === '1';
+}
+
+// ---- фоновые задачи Piper (установка, скачивание голосов) с прогрессом в панели ----
+let piperTask = null;
+function broadcastPiper() { toPanels({ type: 'piper', status: piper.status(), task: piperTask }); }
+async function runPiperTask(label, fn) {
+  if (piperTask && !piperTask.done) return;
+  piperTask = { label, progress: 0, done: false, error: null };
+  broadcastPiper();
+  let last = 0;
+  try {
+    await fn((frac) => {
+      piperTask.progress = frac;
+      if (Date.now() - last > 400) { last = Date.now(); broadcastPiper(); }
+    });
+    piperTask = { label, progress: 1, done: true, error: null };
+    app.log('system', `Piper: ${label} — готово`);
+  } catch (e) {
+    piperTask = { label, progress: 0, done: true, error: e.message };
+    app.log('error', `Piper: ${label} — ошибка: ${e.message}`);
+  }
+  broadcastPiper();
+}
+
 wss.on('connection', (ws, req) => {
   // принимаем подключения только со своего компьютера/страниц этого сервера
   const origin = req.headers.origin;
-  if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin) && process.env.ALLOW_REMOTE !== '1') {
+  if (!isLocalOrigin(origin)) {
     ws.close(1008, 'forbidden origin');
     return;
   }
@@ -127,6 +178,14 @@ wss.on('connection', (ws, req) => {
     switch (m.type) {
       case 'update': settings.update(m.patch); break;
       case 'reset': settings.reset(); break;
+      case 'piperInstall': runPiperTask('установка Piper', (pr) => piper.installBinary(pr)); break;
+      case 'piperDownload': {
+        const key = piper.safeName(m.key);
+        if (key) runPiperTask(`скачивание голоса ${key}`, (pr) => piper.downloadVoice(key, pr));
+        break;
+      }
+      case 'piperDelete': piper.deleteVoice(m.name); broadcastPiper(); break;
+      case 'piperStatus': send(ws, { type: 'piper', status: piper.status(), task: piperTask }); break;
       case 'addDefaultVoices': {
         const n = settings.addMissingDefaultVoices();
         send(ws, { type: 'toast', text: n ? `Добавлено голосов: ${n}` : 'Все стандартные голоса уже есть' });
@@ -139,7 +198,14 @@ wss.on('connection', (ws, req) => {
       case 'replay': app.replay(m.id); break;
       case 'ban': app.banUser(String(m.login || '').toLowerCase()); break;
       case 'reconnect': app.connectChat(); break;
-      case 'setUserVoice': settings.setUserVoice(String(m.login).toLowerCase(), m.voiceId || null); app.emit('settings'); break;
+      case 'setUserVoice': {
+        const voiceId = m.voiceId ? settings.findVoice(m.voiceId, { allowEffect: true })?.id : null;
+        if (m.voiceId && !voiceId) { send(ws, { type: 'toast', text: 'Нет такого голоса' }); break; }
+        const lock = typeof m.lock === 'boolean' ? m.lock : undefined;
+        if (!settings.setUserVoice(m.login, voiceId, { lock })) send(ws, { type: 'toast', text: 'Неверный ник: только латиница, цифры и «_»' });
+        app.emit('settings');
+        break;
+      }
       case 'test': {
         const r = app.enqueue({
           text: String(m.text || ''), login: 'test', displayName: m.displayName || 'Тест',

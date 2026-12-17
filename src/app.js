@@ -214,7 +214,11 @@ class App extends EventEmitter {
     const inline = allowInline && text.match(/^\s*\[([^\]]{1,30})\]\s*/);
     if (inline) {
       const v = this.settings.findVoice(inline[1]);
-      if (v) { voice = v; text = text.slice(inline[0].length); }
+      if (v) {
+        text = text.slice(inline[0].length);
+        // у зрителя с закреплённым голосом голос на одно сообщение не меняется
+        if (!this.settings.isLocked(login)) voice = v;
+      }
     }
     if (!voice) voice = this.settings.voiceForUser(login);
     if (!voice) return this.reject(displayName, 'нет ни одного включённого голоса');
@@ -270,6 +274,10 @@ class App extends EventEmitter {
       return this.reply(`@${m.displayName} твой голос: ${v ? v.id : '—'}. Список: ${s.voicesCommand}`);
     }
     if (!s.allowViewerVoice && !m.isMod) return this.reply(`@${m.displayName} выбор голоса сейчас отключён`);
+    if (this.settings.isLocked(login) && !m.isMod) {
+      const cur = this.settings.voiceForUser(login);
+      return this.reply(`@${m.displayName} твой голос (${cur ? cur.id : '—'}) закреплён стримером`);
+    }
     if (['сброс', 'reset', 'стандарт', 'default'].includes(arg)) {
       this.settings.setUserVoice(login, null);
       this.log('system', `${m.displayName} сбросил голос`);
@@ -324,10 +332,17 @@ class App extends EventEmitter {
       }
       case 'voice': case 'голос': {
         const [u, name] = args.slice(1);
-        const v = st.findVoice(name);
+        const v = st.findVoice(name, { allowEffect: true });
         if (!u || !v) return ok('пример: !tts voice ник бурундук');
-        st.setUserVoice(u.replace(/^@/, '').toLowerCase(), v.id); this.emit('settings');
-        return ok(`голос ${u} → ${v.id}`);
+        if (!st.setUserVoice(u, v.id, { lock: true })) return ok('неверный ник');
+        this.emit('settings');
+        return ok(`голос ${u.replace(/^@/, '')} → ${v.id} (закреплён)`);
+      }
+      case 'unlock': case 'открепить': {
+        const u = val.replace(/^@/, '').toLowerCase();
+        if (!u) return ok('пример: !tts unlock ник');
+        st.setUserVoice(u, st.data.userVoices[u] || null, { lock: false }); this.emit('settings');
+        return ok(`${u} снова может выбирать голос сам`);
       }
       case 'cooldown': case 'кд': {
         const n = Number(val);
@@ -341,7 +356,7 @@ class App extends EventEmitter {
       default: {
         const s = st.data;
         return this.reply(`@${m.displayName} озвучка ${s.enabled ? 'вкл' : 'выкл'}${s.paused ? ' (пауза)' : ''}, громкость ${s.volume}%, в очереди ${this.queue.length}. ` +
-          `Команды: on/off, pause/resume, skip, clear, vol N, speed N, cooldown N, access, ban/unban ник, voice ник голос`);
+          `Команды: on/off, pause/resume, skip, clear, vol N, speed N, cooldown N, access, ban/unban ник, voice ник голос, unlock ник`);
       }
     }
   }
@@ -502,7 +517,7 @@ class App extends EventEmitter {
     this.history.unshift({ ...clean, finishedAt: Date.now(), skipped });
     if (this.history.length > HISTORY_SIZE) this.history.pop();
     // аудио оставим немного — вдруг плеер ещё докачивает
-    setTimeout(() => this.audio.delete(id), 60000);
+    setTimeout(() => this.audio.delete(id), 60000).unref();
     this.emit('state');
     setTimeout(() => this.tick(), 300);
   }

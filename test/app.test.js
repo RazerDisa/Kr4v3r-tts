@@ -15,6 +15,8 @@ function makeApp(patch = {}) {
   const app = new App(s);
   clearInterval(app.tickTimer);
   app.chat.say = () => true;
+  // без сети: синтез на сервере «не удался» → плеер читает голосом браузера
+  app.prepare = (item) => (item._prep = item._prep || Promise.resolve(false));
   return app;
 }
 const msg = (text, extra = {}) => ({ id: Math.random().toString(36), login: 'viewer', displayName: 'Viewer', text, emotes: '', bits: 0, rewardId: '', badges: {}, isMod: false, isVip: false, isSub: false, isBroadcaster: false, ...extra });
@@ -126,4 +128,25 @@ test('новые стандартные голоса добавляются к �
   const n = app.settings.addMissingDefaultVoices();
   assert.ok(n > 20);
   assert.strictEqual(app.settings.data.voices[0].id, 'мой');
+});
+
+test('стример назначает и закрепляет голос зрителю', () => {
+  const app = makeApp();
+  assert.strictEqual(app.settings.setUserVoice('Bad Nick!', 'демон'), false, 'неверный ник отклоняется');
+  app.settings.setUserVoice('@Viewer', 'демон', { lock: true });
+  app.onChatMessage(msg('!голос бурундук'));            // зритель пытается сменить — нельзя
+  app.onChatMessage(msg('!!! [эмма] текст'));            // и на одно сообщение — тоже
+  assert.strictEqual(app.queue[0].voiceId, 'демон');
+  assert.strictEqual(app.queue[0].text, 'текст', 'метка голоса не читается вслух');
+  // модератор открепляет — зритель снова выбирает сам
+  app.onChatMessage(msg('!tts unlock viewer', { login: 'mod', isMod: true }));
+  app.onChatMessage(msg('!голос бурундук'));
+  assert.strictEqual(app.settings.data.userVoices.viewer, 'бурундук');
+  // !tts voice закрепляет, можно с эффектом
+  app.onChatMessage(msg('!tts voice @Viewer эмма+эхо', { login: 'mod', isMod: true }));
+  assert.strictEqual(app.settings.data.userVoices.viewer, 'эмма+эхо');
+  assert.ok(app.settings.isLocked('viewer'));
+  // сброс снимает и закрепление
+  app.settings.setUserVoice('viewer', null);
+  assert.ok(!app.settings.isLocked('viewer'));
 });

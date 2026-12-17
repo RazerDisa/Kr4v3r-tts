@@ -2,6 +2,7 @@
 // Синтез речи нейронными голосами Microsoft Edge (бесплатно, без ключей).
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const { splitByLanguage } = require('./lang');
+const piper = require('./piper');
 
 const escapeXml = (s) => s.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const signed = (n, unit) => `${n >= 0 ? '+' : ''}${Math.round(n)}${unit}`;
@@ -104,6 +105,20 @@ function voiceForLang(v, lang) {
     if (lang === 'en') return v.voiceEn || (/^en/i.test(code) ? code : 'en');
     return CYRILLIC_LOCALES.test(code) ? code : 'ru';
   }
+  if (v.engine === 'piper') {
+    // имя модели вида ru_RU-dmitri-medium: язык — в начале
+    const name = v.voice;
+    const langOf = (n) => String(n).slice(0, 2).toLowerCase();
+    if (lang === 'en') {
+      if (v.voiceEn) return v.voiceEn;
+      if (langOf(name) === 'en') return name;
+      const en = piper.listVoices().find((x) => x.lang === 'en');
+      return en ? en.name : name;
+    }
+    if (CYRILLIC_LOCALES.test(langOf(name))) return name;
+    const ru = piper.listVoices().find((x) => x.lang === 'ru');
+    return ru ? ru.name : name;
+  }
   // browser — имя голоса браузера (пусто = любой голос нужного языка, выбирает плеер)
   return lang === 'en' ? (v.voiceEn || '') : (v.voice || '');
 }
@@ -127,6 +142,12 @@ async function synthesize(text, voice, { rate = 0, pitch = 0, detect = true } = 
   if (voice.engine === 'browser') return null;
   const parts = plan(text, voice, detect);
   if (!parts.length) throw new Error('нечего озвучивать');
+  if (voice.engine === 'piper') {
+    // Piper выдаёт WAV: куски склеиваются с разбором заголовков
+    const speaker = (name) => (name === voice.voice ? voice.speaker || 0 : 0);
+    const bufs = await Promise.all(parts.map((pt) => piper.synthesizePiper(pt.text, pt.voice, { rate, speaker: speaker(pt.voice) })));
+    return bufs.length === 1 ? bufs[0] : piper.concatWav(bufs);
+  }
   // куски синтезируются параллельно, mp3 одного формата просто склеиваются
   const bufs = await Promise.all(parts.map((pt) => (voice.engine === 'edge'
     ? synthesizeEdge(pt.text, pt.voice, { rate, pitch })

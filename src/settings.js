@@ -44,12 +44,13 @@ function sanitizeVoice(v) {
     id: String(v.id).replace(/[+\s\[\]]/g, '').toLowerCase(),
     aliases: (Array.isArray(v.aliases) ? v.aliases : String(v.aliases || '').split(','))
       .map((a) => String(a).trim().toLowerCase()).filter(Boolean),
-    engine: ['edge', 'google', 'browser'].includes(v.engine) ? v.engine : 'edge',
+    engine: ['edge', 'google', 'piper', 'browser'].includes(v.engine) ? v.engine : 'edge',
     voice: String(v.voice || '').trim(),
     voiceEn: String(v.voiceEn || '').trim(), // голос для английского (пусто = подобрать автоматически)
     rate: clamp(v.rate, -90, 200),
     pitch: clamp(v.pitch, -90, 90),
     effect: v.effect in EFFECTS ? v.effect : 'none',
+    speaker: clamp(v.speaker, 0, 10000) | 0,   // номер диктора в многоголосых моделях Piper
     enabled: v.enabled !== false,
   };
 }
@@ -115,7 +116,7 @@ class Settings {
   }
 
   reset() {
-    const keep = { channel: this.data.channel, botUsername: this.data.botUsername, botToken: this.data.botToken, userVoices: this.data.userVoices };
+    const keep = { channel: this.data.channel, botUsername: this.data.botUsername, botToken: this.data.botToken, userVoices: this.data.userVoices, lockedUsers: this.data.lockedUsers };
     this.data = { ...clone(defaults), ...keep };
     this.save();
     for (const fn of this.listeners) fn(Object.keys(this.data));
@@ -153,12 +154,25 @@ class Settings {
     return this.findVoice(this.data.userVoices[login]) || this.defaultVoice();
   }
 
-  setUserVoice(login, voiceId) {
+  /**
+   * Задать голос зрителю. lock: true — закрепить (зритель не сможет сменить), false — открепить,
+   * undefined — не менять закрепление. voiceId = null — сбросить на голос по умолчанию.
+   */
+  setUserVoice(login, voiceId, { lock } = {}) {
+    login = String(login || '').replace(/^@/, '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{1,25}$/.test(login)) return false;
     const uv = { ...this.data.userVoices };
     if (voiceId) uv[login] = voiceId; else delete uv[login];
     this.data.userVoices = uv;
+    let locked = this.data.lockedUsers.filter((x) => x !== login);
+    if (lock === true || (lock === undefined && this.isLocked(login))) locked.push(login);
+    if (!voiceId && lock !== true) locked = locked.filter((x) => x !== login);
+    this.data.lockedUsers = locked;
     this.save();
+    return true;
   }
+
+  isLocked(login) { return this.data.lockedUsers.includes(String(login).toLowerCase()); }
 }
 
 module.exports = { Settings, defaults };

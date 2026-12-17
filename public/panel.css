@@ -78,3 +78,18 @@ code { background: #0e0e10; padding: 1px 6px; border-radius: 4px; color: var(--a
 #toast.show { opacity: 1; }
 .voices td:last-child { white-space: nowrap; }
 h1 { display: flex; align-items: center; gap: 10px; } .logo { width: 28px; height: 28px; }
+
+h3 { font-size: 13px; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+.assign input { flex: 1 1 180px; } .assign select { flex: 1 1 140px; }
+.search { width: 100%; margin: 8px 0; }
+.row .search { width: auto; flex: 1; margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #0e0e10; }
+.chip .ok { color: #69f0ae; }
+.progress { position: relative; height: 22px; background: #0e0e10; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 8px 0; }
+.progress > div { position: absolute; inset: 0 auto 0 0; background: var(--accent); width: 0; transition: width .3s; }
+.progress > span { position: relative; padding: 0 10px; font-size: 12px; line-height: 22px; }
+.hidden { display: none !important; }
+.lock { color: #ffd180; }
+.voices .speaker { width: 64px; margin-top: 4px; }
+#piperCatalog { max-height: 320px; }

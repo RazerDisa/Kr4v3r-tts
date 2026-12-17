@@ -101,6 +101,7 @@
       <p class="hint">
         <b>Имя</b> — то, что зрители пишут в <code>!голос имя</code>. Движки: <b>edge</b> — нейронные голоса Microsoft (нужен интернет),
         <b>google</b> — голос Google Переводчика (в поле «Голос» — код языка: ru, uk, en, ja…),
+        <b>piper</b> — свои офлайн-голоса (см. блок «Свои голоса — Piper» ниже),
         <b>browser</b> — голоса браузера/Windows, работает без интернета (список подтянется из открытого плеера).
         Скорость и высота складываются с общими, эффект накладывается в плеере — так делаются «бурундук», «демон», «рация».
         Зрители могут добавить эффект к любому голосу через плюс: <code>!голос дмитрий+эхо</code>.<br>
@@ -113,6 +114,7 @@
       </table>
       <datalist id="edgeVoices"></datalist>
       <datalist id="browserVoices"></datalist>
+      <datalist id="piperVoices"></datalist>
       <datalist id="googleLangs">
         <option value="ru">русский</option><option value="uk">украинский</option><option value="be">белорусский</option>
         <option value="kk">казахский</option><option value="en">английский</option><option value="en-GB">английский (британский)</option>
@@ -128,10 +130,57 @@
         <span id="voicesStatus" class="hint"></span>
       </div>
     </div>
-    <div class="card">
+    <div class="card" id="userVoicesCard">
       <h2>Голоса зрителей</h2>
-      <p class="hint">Кто какой голос выбрал командой. Можно поменять или сбросить.</p>
+      <p class="hint">Назначьте зрителю голос по нику. <b>Закреплённый</b> голос зритель не сможет сменить командой
+        <code>!голос</code> (модераторы — могут). Ник — логин Twitch латиницей, без @.</p>
+      <div class="row assign">
+        <input id="assignLogin" placeholder="ник зрителя" list="knownUsers" autocomplete="off">
+        <select id="assignVoice"></select>
+        <select id="assignEffect"></select>
+        <label class="switch"><input type="checkbox" id="assignLock" checked><span></span> Закрепить</label>
+        <button id="assignBtn" class="primary">Назначить</button>
+      </div>
+      <datalist id="knownUsers"></datalist>
+      <input id="userSearch" class="search" placeholder="Поиск по нику…">
       <ul id="userVoices" class="list"></ul>
+    </div>
+
+    <div class="card" id="piperCard">
+      <h2>Свои голоса — Piper (без интернета)</h2>
+      <p class="hint">
+        Piper — бесплатный синтез речи прямо на вашем компьютере. Каждый голос — это файл модели <code>.onnx</code>
+        и файл настроек <code>.onnx.json</code>. Голоса можно скачать здесь или загрузить свои
+        (например, обученные под персонажа). После скачивания нажмите «В список голосов» — голос появится у зрителей.
+      </p>
+      <div id="piperStatus" class="row"></div>
+      <div id="piperProgress" class="progress hidden"><div></div><span></span></div>
+
+      <div id="piperBody">
+        <h3>Установленные голоса</h3>
+        <ul id="piperInstalled" class="list"></ul>
+
+        <h3>Рекомендуемые</h3>
+        <div id="piperRecommended" class="chips"></div>
+
+        <h3>Каталог Piper</h3>
+        <div class="row">
+          <button id="piperCatalogBtn">Загрузить каталог</button>
+          <select id="piperLang">
+            <option value="ru">русский</option><option value="en">английский</option><option value="uk">украинский</option>
+            <option value="kk">казахский</option><option value="">все языки</option>
+          </select>
+          <input id="piperSearch" class="search" placeholder="Поиск…">
+        </div>
+        <ul id="piperCatalog" class="list"></ul>
+
+        <h3>Загрузить свой голос</h3>
+        <div class="row">
+          <input type="file" id="piperFiles" accept=".onnx,.json" multiple>
+          <button id="piperUploadBtn">Загрузить</button>
+          <span class="hint">Выберите оба файла: <code>имя.onnx</code> и <code>имя.onnx.json</code></span>
+        </div>
+      </div>
     </div>
   </section>
 
