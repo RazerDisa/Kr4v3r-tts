@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const defaults = require('./defaults');
 const { EFFECTS, findEffect } = require('./effects');
 
@@ -13,7 +14,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const NUMBER_LIMITS = {
   volume: [0, 100], rate: [-50, 100], pitch: [-50, 50], minBits: [0, 1e6],
   maxLength: [10, 500], maxQueue: [1, 200], userCooldown: [0, 3600], globalCooldown: [0, 600],
-  delaySeconds: [0, 120], raidMinViewers: [0, 1e6], maxDuration: [3, 120], maxRepeatChars: [0, 50], maxRepeatWords: [0, 50],
+  delaySeconds: [0, 120], maxDuration: [3, 120], maxRepeatChars: [0, 50], maxRepeatWords: [0, 50],
 };
 
 function sanitize(key, value) {
@@ -31,10 +32,63 @@ function sanitize(key, value) {
   if (Array.isArray(def)) {
     if (!Array.isArray(value)) return undefined;
     if (key === 'voices') return value.map(sanitizeVoice).filter(Boolean);
+    if (key === 'rewards') return value.map(sanitizeReward).filter(Boolean).slice(0, 100);
     return value.map((v) => String(v).trim().toLowerCase()).filter(Boolean);
   }
+  if (key === 'alerts') return sanitizeAlerts(value);
+  if (key === 'twitchAuth') return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
   if (typeof def === 'object') return value && typeof value === 'object' ? value : undefined;
   return undefined;
+}
+
+const MEDIA_RE = /^[\w.-]{1,120}$/;
+const mediaName = (m) => (typeof m === 'string' && MEDIA_RE.test(m) ? m : '');
+const num = (n, a, b, d) => { const x = Number(n); return Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : d; };
+const str = (v, max = 300) => String(v ?? '').slice(0, max);
+
+/** Общие поля уведомления/награды: текст, озвучка, медиа, громкость, длительность */
+function sanitizeAlertFields(a, d) {
+  return {
+    enabled: a.enabled === undefined ? d.enabled : a.enabled === true,
+    text: a.text === undefined ? d.text : str(a.text),
+    speak: a.speak === undefined ? d.speak : a.speak === true,
+    media: a.media === undefined ? d.media : mediaName(a.media),
+    sound: a.sound === undefined ? d.sound : mediaName(a.sound),
+    volume: num(a.volume, 0, 100, d.volume),
+    duration: num(a.duration, 1, 60, d.duration),
+  };
+}
+
+function sanitizeAlerts(value) {
+  if (!value || typeof value !== 'object') return undefined;
+  const out = {};
+  for (const [kind, d] of Object.entries(defaults.alerts)) {
+    const a = value[kind] && typeof value[kind] === 'object' ? value[kind] : {};
+    out[kind] = { ...sanitizeAlertFields(a, d) };
+    if ('readMessage' in d) out[kind].readMessage = a.readMessage === undefined ? d.readMessage : a.readMessage === true;
+    if (kind === 'raid') {
+      out[kind].minViewers = num(a.minViewers, 0, 1e6, d.minViewers);
+      out[kind].bigViewers = num(a.bigViewers, 0, 1e6, d.bigViewers);
+      out[kind].bigMedia = a.bigMedia === undefined ? d.bigMedia : mediaName(a.bigMedia);
+      out[kind].bigSound = a.bigSound === undefined ? d.bigSound : mediaName(a.bigSound);
+    }
+  }
+  return out;
+}
+
+const REWARD_DEFAULT = { enabled: true, text: '{user} активирует «{reward}»! {input}', speak: true, media: '', sound: '', volume: 80, duration: 6 };
+function sanitizeReward(r) {
+  if (!r || typeof r !== 'object') return null;
+  const title = str(r.title, 100).trim();
+  const rewardId = str(r.rewardId, 64).trim();
+  if (!title && !rewardId) return null;
+  return {
+    id: /^[\w-]{1,64}$/.test(r.id) ? r.id : crypto.randomUUID(),
+    rewardId,              // ID награды на Twitch (точное совпадение)
+    title,                 // название — если ID нет, награда ищется по названию
+    readInput: r.readInput === undefined ? true : r.readInput === true,
+    ...sanitizeAlertFields(r, REWARD_DEFAULT),
+  };
 }
 
 function sanitizeVoice(v) {
@@ -55,6 +109,30 @@ function sanitizeVoice(v) {
   };
 }
 
+// Перенос настроек из версий 1.0.x: подписки и рейды были отдельными ключами
+const OLD_TEMPLATES = {
+  subTemplate: '{user} оформил подписку! Спасибо!',
+  resubTemplate: '{user} подписан уже {months} мес.! {message}',
+  giftTemplate: '{user} дарит подписку зрителю {recipient}!',
+  massGiftTemplate: '{user} дарит {count} подписок чату! Вот это щедрость!',
+  raidTemplate: 'Рейд! {user} приводит {viewers} зрителей! Добро пожаловать!',
+};
+function migrate(saved) {
+  if (!saved || saved.alerts || !('announceSubs' in saved || 'raidTemplate' in saved)) return saved;
+  const a = JSON.parse(JSON.stringify(defaults.alerts));
+  // свой текст сохраняем, стандартный заменяем новым (с уровнем и сроком подписки)
+  const custom = (k) => (saved[k] && saved[k] !== OLD_TEMPLATES[k] ? saved[k] : null);
+  const map = { sub: 'subTemplate', resub: 'resubTemplate', subgift: 'giftTemplate', submysterygift: 'massGiftTemplate', raid: 'raidTemplate' };
+  for (const [kind, key] of Object.entries(map)) if (custom(key)) a[kind].text = custom(key);
+  if ('announceSubs' in saved) a.sub.enabled = saved.announceSubs !== false;
+  if ('announceResubs' in saved) a.resub.enabled = saved.announceResubs !== false;
+  if ('announceGifts' in saved) a.subgift.enabled = a.submysterygift.enabled = saved.announceGifts !== false;
+  if ('announceRaids' in saved) a.raid.enabled = saved.announceRaids !== false;
+  if ('readResubMessage' in saved) a.resub.readMessage = saved.readResubMessage !== false;
+  if ('raidMinViewers' in saved) a.raid.minViewers = Number(saved.raidMinViewers) || 0;
+  return { ...saved, alerts: a };
+}
+
 class Settings {
   constructor() {
     this.data = clone(defaults);
@@ -65,7 +143,7 @@ class Settings {
 
   load() {
     try {
-      const saved = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+      const saved = migrate(JSON.parse(fs.readFileSync(FILE, 'utf8')));
       for (const [k, v] of Object.entries(saved)) {
         const s = sanitize(k, v);
         if (s !== undefined) this.data[k] = s;
@@ -111,12 +189,21 @@ class Settings {
 
   /** Настройки без секретов — для отправки в браузер */
   public() {
-    const { botToken, ...rest } = this.data;
-    return { ...rest, botTokenSet: Boolean(botToken) };
+    const { botToken, twitchAuth, ...rest } = this.data;
+    const auth = twitchAuth || {};
+    return {
+      ...rest,
+      botTokenSet: Boolean(botToken),
+      twitch: { loggedIn: Boolean(auth.token), login: auth.login || '', scopes: auth.scopes || [], expiresAt: auth.expiresAt || 0 },
+    };
   }
 
   reset() {
-    const keep = { channel: this.data.channel, botUsername: this.data.botUsername, botToken: this.data.botToken, userVoices: this.data.userVoices, lockedUsers: this.data.lockedUsers };
+    const keep = {
+      channel: this.data.channel, botUsername: this.data.botUsername, botToken: this.data.botToken,
+      userVoices: this.data.userVoices, lockedUsers: this.data.lockedUsers,
+      twitchClientId: this.data.twitchClientId, twitchAuth: this.data.twitchAuth, rewards: this.data.rewards,
+    };
     this.data = { ...clone(defaults), ...keep };
     this.save();
     for (const fn of this.listeners) fn(Object.keys(this.data));
@@ -175,4 +262,4 @@ class Settings {
   isLocked(login) { return this.data.lockedUsers.includes(String(login).toLowerCase()); }
 }
 
-module.exports = { Settings, defaults };
+module.exports = { Settings, defaults, migrate, REWARD_DEFAULT };

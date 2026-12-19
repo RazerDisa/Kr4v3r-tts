@@ -2,6 +2,10 @@
 
 // Настройки по умолчанию. Всё, что меняется в панели, сохраняется в data/settings.json
 // и накладывается поверх этих значений.
+function alert(enabled, text, extra = {}) {
+  return { enabled, text, speak: true, media: '', sound: '', volume: 80, duration: 8, ...extra };
+}
+
 function v(id, aliases, engine, voice, rate = 0, pitch = 0, effect = 'none') {
   return { id, aliases, engine, voice, rate, pitch, effect, enabled: true };
 }
@@ -47,25 +51,37 @@ module.exports = {
   chime: true,            // короткий звук перед сообщением
   showSubtitles: true,    // показывать текст в оверлее
 
-  // --- Подписки и рейды ---
-  // Шаблоны: {user} — ник, {months} — месяцев подписки, {tier} — уровень (1/2/3/Prime),
-  // {recipient} — кому подарили, {count} — сколько подписок подарено, {viewers} — зрителей в рейде,
-  // {message} — сообщение, приложенное к переподписке.
-  announceSubs: true,
-  subTemplate: '{user} оформил подписку! Спасибо!',
-  primeTemplate: '{user} подписался с Прайм! Спасибо!',
-  announceResubs: true,
-  resubTemplate: '{user} подписан уже {months} мес.! {message}',
-  readResubMessage: true,     // читать сообщение, которое зритель приложил к переподписке
-  announceGifts: true,
-  giftTemplate: '{user} дарит подписку зрителю {recipient}!',
-  massGiftTemplate: '{user} дарит {count} подписок чату! Вот это щедрость!',
-  announceRaids: true,
-  raidTemplate: 'Рейд! {user} приводит {viewers} зрителей! Добро пожаловать!',
-  raidMinViewers: 1,          // объявлять рейд от N зрителей
-  alertVoice: '',             // голос для объявлений (пусто = голос по умолчанию)
-  alertsFirst: true,          // объявления встают в начало очереди
-  alertChime: true,           // отдельный праздничный звук перед объявлением
+  // --- Уведомления: фолловы, подписки, подарки, рейды ---
+  // Текст показывается на стриме и (если speak) озвучивается. Переменные:
+  // {user} — ник (в рейде — канал-рейдер), {tier} — 1/2/3/Prime, {tierName} — «первого уровня»/«Prime»,
+  // {months}/{monthsText} — срок подписки («7» / «7 месяцев»), {streak} — месяцев подряд,
+  // {recipient} — кому подарили, {count}/{countText} — сколько подписок подарено («5» / «5 подписок»),
+  // {viewers}/{viewersText} — зрителей в рейде («42» / «42 зрителя»), {message} — сообщение к переподписке.
+  // media — видео (со звуком) или картинка/гиф из библиотеки, sound — отдельный звук, volume — их громкость,
+  // duration — сколько секунд показывать картинку (видео показывается до конца).
+  alerts: {
+    follow:         alert(false, '{user} теперь фолловер! Спасибо!'),
+    sub:            alert(true, '{user} оформил подписку {tierName}! Спасибо!'),
+    resub:          alert(true, '{user} подписан уже {monthsText}! Подписка {tierName}. {message}', { readMessage: true }),
+    subgift:        alert(true, '{user} дарит подписку {tierName} зрителю {recipient}!'),
+    submysterygift: alert(true, '{user} дарит {countText} {tierName} чату! Вот это щедрость!'),
+    raid:           alert(true, 'Рейд с канала {user}! К нам пришли {viewersText}! Добро пожаловать!',
+      { minViewers: 1, bigViewers: 0, bigMedia: '', bigSound: '' }),
+  },
+  alertVoice: '',             // голос для уведомлений (пусто = голос по умолчанию)
+  alertsFirst: true,          // уведомления встают в начало очереди
+  alertChime: true,           // фанфара, если у уведомления нет своего звука или видео
+  alertPosition: 'center',    // где показывать уведомление: top | center | bottom
+  alertSpeakMode: 'after',    // озвучка текста: after — после видео/звука, together — одновременно
+
+  // --- Награды за баллы канала (вкладка «Награды») ---
+  // Срабатывают при активации награды: показывают видео/картинку, играют звук, озвучивают текст.
+  // Переменные текста: {user}, {reward} — название награды, {input} — текст зрителя, {cost} — цена.
+  rewards: [],
+
+  // --- Вход через Twitch (нужен для фолловов и наград без текста) ---
+  twitchClientId: '',         // Client ID приложения с dev.twitch.tv
+  twitchAuth: {},             // токен и данные входа (секрет — в панель не отдаётся)
 
   // --- Фильтры ---
   removeLinks: true,

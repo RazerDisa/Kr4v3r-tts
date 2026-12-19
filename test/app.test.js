@@ -93,19 +93,50 @@ test('воспроизведение: плеер получает сообщен
 test('подписки и рейды озвучиваются по шаблонам', () => {
   const app = makeApp();
   app.onChatMessage(msg('!!! обычное сообщение'));
-  app.onUserNotice({ kind: 'resub', login: 'fan', displayName: 'Fan', months: 7, tier: '1', text: 'Kappa спасибо за стримы', emotes: '25:0-4' });
+  app.onUserNotice({ kind: 'resub', login: 'fan', displayName: 'Fan', months: 7, tier: '2', text: 'Kappa спасибо за стримы', emotes: '25:0-4' });
   app.onUserNotice({ kind: 'raid', login: 'friend', displayName: 'Friend', raider: 'Friend', viewers: 30 });
   app.onUserNotice({ kind: 'subgift', login: 'g', displayName: 'G', recipient: 'X', partOfMassGift: true });
   app.onUserNotice({ kind: 'submysterygift', login: 'ananonymousgifter', displayName: 'AnAnonymousGifter', giftCount: 5 });
   const texts = app.queue.map((i) => i.text);
   assert.strictEqual(texts.length, 4, 'подарок из пачки не объявляется отдельно');
-  assert.strictEqual(texts[0], 'Fan подписан уже 7 мес.! спасибо за стримы');
-  assert.match(texts[1], /Friend приводит 30 зрителей/);
+  assert.strictEqual(texts[0], 'Fan подписан уже 7 месяцев! Подписка второго уровня. спасибо за стримы');
+  assert.strictEqual(texts[1], 'Рейд с канала Friend! К нам пришли 30 зрителей! Добро пожаловать!');
   assert.match(texts[2], /^Аноним дарит 5 подписок/);
   assert.strictEqual(texts[3], 'обычное сообщение', 'объявления встают перед обычными сообщениями');
-  app.settings.update({ raidMinViewers: 100 });
+  app.settings.update({ alerts: { ...app.settings.data.alerts, raid: { ...app.settings.data.alerts.raid, minViewers: 100 } } });
   app.onUserNotice({ kind: 'raid', login: 'small', displayName: 'Small', raider: 'Small', viewers: 3 });
   assert.strictEqual(app.queue.length, 4);
+});
+
+test('склонения и уровни подписки в текстах', () => {
+  const { plural, tierName } = require('../src/app');
+  assert.deepStrictEqual([1, 2, 5, 11, 21, 22, 112].map((n) => plural(n, 'месяц', 'месяца', 'месяцев')),
+    ['1 месяц', '2 месяца', '5 месяцев', '11 месяцев', '21 месяц', '22 месяца', '112 месяцев']);
+  assert.strictEqual(tierName('Prime'), 'Prime');
+  assert.strictEqual(tierName('3'), 'третьего уровня');
+  const app = makeApp();
+  app.onUserNotice({ kind: 'sub', login: 'p', displayName: 'P', tier: 'Prime' });
+  assert.strictEqual(app.queue[0].text, 'P оформил подписку Prime! Спасибо!');
+});
+
+test('фолловы и награды: текст, медиа, повторный фоллов не объявляется', () => {
+  const app = makeApp();
+  const a = app.settings.data.alerts;
+  app.settings.update({
+    alerts: { ...a, follow: { ...a.follow, enabled: true, media: 'abc-follow.webm', speak: false } },
+    rewards: [{ title: 'Пат пат', text: '{user} гладит стримера', media: 'abc-pat.gif', duration: 4 },
+      { rewardId: 'rw-water', title: 'Водичка', text: '{user}: {input}', readInput: true }],
+  });
+  app.onFollow({ login: 'newfan', displayName: 'NewFan' });
+  app.onFollow({ login: 'newfan', displayName: 'NewFan' });
+  app.onRedemption({ login: 'v', displayName: 'V', rewardId: 'другой-id', rewardTitle: 'пат пат' });
+  app.onRedemption({ login: 'w', displayName: 'W', rewardId: 'rw-water', rewardTitle: 'Выпить водички', input: 'пей воду!!!!!!' });
+  app.onRedemption({ login: 'x', displayName: 'X', rewardId: 'unknown', rewardTitle: 'Неизвестная' });
+  assert.deepStrictEqual(app.queue.map((i) => [i.source, i.text]), [
+    ['follow', 'NewFan теперь фолловер! Спасибо!'], ['reward', 'V гладит стримера'], ['reward', 'W: пей воду!!!'],
+  ]);
+  assert.deepStrictEqual(app.queue[0].alertCfg, { media: 'abc-follow.webm', sound: '', volume: 80, duration: 8, speak: false });
+  assert.strictEqual(app.queue[1].alertCfg.duration, 4);
 });
 
 test('голос с эффектом: «!голос дмитрий+эхо» и «!!! [эмма+рация] текст»', () => {

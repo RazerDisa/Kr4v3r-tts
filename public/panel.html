@@ -17,6 +17,8 @@
   <nav>
     <button data-tab="main" class="active">Управление</button>
     <button data-tab="settings">Настройки</button>
+    <button data-tab="alerts">Уведомления</button>
+    <button data-tab="rewards">Награды</button>
     <button data-tab="voices">Голоса</button>
     <button data-tab="help">Справка</button>
   </nav>
@@ -92,6 +94,103 @@
   <section id="tab-settings" class="tab">
     <div id="settingsForm" class="grid"></div>
     <div class="row"><button id="resetBtn" class="danger">Сбросить настройки по умолчанию</button></div>
+  </section>
+
+  <!-- ======== Уведомления ======== -->
+  <section id="tab-alerts" class="tab">
+    <div class="grid">
+      <div class="card" id="twitchCard">
+        <h2>Аккаунт Twitch</h2>
+        <div id="twitchStatus" class="twitchStatus"></div>
+        <div class="field">
+          <label for="twitchClientId">Client ID приложения</label>
+          <input id="twitchClientId" placeholder="например: abcd1234efgh5678…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="row">
+          <button id="twitchLoginBtn" class="primary">Войти через Twitch</button>
+          <button id="twitchLogoutBtn" class="danger hidden">Выйти</button>
+          <button id="eventsubRestartBtn" class="hidden">Переподключить</button>
+        </div>
+        <details class="howto">
+          <summary>Где взять Client ID (один раз, 2 минуты)</summary>
+          <ol>
+            <li>Откройте <b>dev.twitch.tv/console/apps</b> и войдите своим аккаунтом Twitch.</li>
+            <li>«Зарегистрировать приложение» → любое имя, например <i>Kr4v3r TTS</i>.</li>
+            <li>OAuth Redirect URL: <code id="redirectUri">http://localhost:3000/auth/twitch</code></li>
+            <li>Категория — <i>Broadcaster Suite</i>, тип клиента — <i>Публичный</i>.</li>
+            <li>Скопируйте <b>Client ID</b> сюда и нажмите «Войти через Twitch».</li>
+          </ol>
+          <p class="hint">Вход нужен для фолловов, наград и смены названия/категории. Подписки и рейды работают и без него — через чат.</p>
+        </details>
+      </div>
+
+      <div class="card" id="streamCard">
+        <h2>Трансляция</h2>
+        <div class="field">
+          <label for="streamTitle">Название <span id="titleCount" class="count"></span></label>
+          <input id="streamTitle" maxlength="140" placeholder="Название стрима">
+        </div>
+        <div class="field">
+          <label for="categorySearch">Категория</label>
+          <div class="categoryPick">
+            <div id="categoryCurrent" class="category"></div>
+            <input id="categorySearch" placeholder="Найти категорию: Just Chatting, Dota 2…" autocomplete="off">
+            <ul id="categoryResults" class="categoryResults hidden"></ul>
+          </div>
+        </div>
+        <div class="row">
+          <button id="streamSaveBtn" class="primary">Сохранить на Twitch</button>
+          <button id="streamLoadBtn">Обновить</button>
+          <span id="streamStatus" class="hint"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Общие настройки уведомлений</h2>
+      <div class="grid4">
+        <div class="field"><label for="alertVoice">Голос объявлений</label><select id="alertVoice" class="voiceSelect" data-key="alertVoice" data-with-default="1"></select></div>
+        <div class="field"><label for="alertPosition">Где показывать</label>
+          <select id="alertPosition" data-key="alertPosition"><option value="top">сверху</option><option value="center">по центру</option><option value="bottom">снизу</option></select></div>
+        <div class="field"><label for="alertSpeakMode">Когда читать текст</label>
+          <select id="alertSpeakMode" data-key="alertSpeakMode"><option value="after">после видео/звука</option><option value="together">вместе с видео</option></select></div>
+        <div class="field switches">
+          <label class="switch"><input type="checkbox" data-key="alertsFirst"><span></span> Без очереди</label>
+          <label class="switch"><input type="checkbox" data-key="alertChime"><span></span> Фанфара, если нет своего звука</label>
+        </div>
+      </div>
+    </div>
+
+    <div id="alertEditors" class="grid alerts"></div>
+
+    <div class="card" id="mediaCard">
+      <h2>Медиатека <span id="mediaCount" class="count"></span></h2>
+      <p class="hint">Видео (mp4, webm — со звуком), картинки и GIF, звуки (mp3, wav, ogg). До 300 МБ. Файлы хранятся у вас на компьютере.
+        Для прозрачного фона используйте webm с альфа-каналом или GIF/PNG.</p>
+      <div class="row">
+        <input type="file" id="mediaFiles" multiple accept=".mp4,.webm,.mov,.gif,.png,.jpg,.jpeg,.webp,.apng,.mp3,.wav,.ogg,.m4a,.opus">
+        <button id="mediaUploadBtn">Загрузить</button>
+        <div id="mediaProgress" class="progress hidden"><div></div><span></span></div>
+      </div>
+      <ul id="mediaList" class="mediaList"></ul>
+    </div>
+  </section>
+
+  <!-- ======== Награды ======== -->
+  <section id="tab-rewards" class="tab">
+    <div class="card">
+      <h2>Награды за баллы канала</h2>
+      <p class="hint">Зритель активирует награду («Пат-пат», «Выпить водички»…) — на стриме показывается видео/картинка с текстом и звучит озвучка.
+        С входом через Twitch срабатывают <b>все</b> награды; без входа — только те, что требуют ввести текст (через чат).
+        Награда за баллы, которая просто озвучивает текст зрителя, настраивается во вкладке «Настройки».</p>
+      <div class="row">
+        <button id="rewardsLoadBtn" class="primary">Загрузить награды с Twitch</button>
+        <button id="rewardAddBtn">+ Добавить вручную</button>
+        <span id="rewardsStatus" class="hint"></span>
+      </div>
+      <div id="twitchRewards" class="chips"></div>
+    </div>
+    <div id="rewardEditors" class="grid alerts"></div>
   </section>
 
   <!-- ======== Голоса ======== -->
@@ -212,5 +311,6 @@
 <script src="effects.js"></script>
 <script src="speech.js"></script>
 <script src="panel.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>

@@ -35,7 +35,7 @@
     { title: 'Как запускается озвучка', fields: [
       { key: 'prefixEnabled', label: 'Озвучивать по префиксу', type: 'bool' },
       { key: 'prefix', label: 'Префикс', type: 'text', desc: 'Сообщение «!!! текст» будет озвучено.' },
-      { key: 'rewardId', label: 'ID награды за баллы', type: 'text', desc: 'Сообщения с этой наградой (требующей текст) озвучиваются целиком. Активируйте награду в чате — её ID появится в журнале событий, скопируйте его сюда.' },
+      { key: 'rewardId', label: 'ID награды «озвучить текст»', type: 'text', desc: 'Сообщения с этой наградой (требующей текст) озвучиваются целиком, как обычные. Активируйте награду в чате — её ID появится в журнале событий. Награды с видео и звуком — на вкладке «Награды».' },
       { key: 'minBits', label: 'Озвучивать битсы от', type: 'number', desc: '0 — выключено. Сообщения с битсами от N озвучиваются без префикса.' },
       { key: 'paidBypassAccess', label: 'Платные — без ограничений', type: 'bool', desc: 'Награды и битсы игнорируют уровень доступа, кулдаун и лимит очереди.' },
     ] },
@@ -58,23 +58,6 @@
       { key: 'chime', label: 'Звук перед сообщением', type: 'bool' },
       { key: 'showSubtitles', label: 'Субтитры в оверлее', type: 'bool' },
     ] },
-    { title: 'Подписки и рейды', fields: [
-      { key: 'announceSubs', label: 'Новые подписки', type: 'bool' },
-      { key: 'subTemplate', label: 'Шаблон подписки', type: 'text', desc: '{user}, {tier} — уровень 1/2/3' },
-      { key: 'primeTemplate', label: 'Шаблон Prime', type: 'text' },
-      { key: 'announceResubs', label: 'Переподписки', type: 'bool' },
-      { key: 'resubTemplate', label: 'Шаблон переподписки', type: 'text', desc: '{user}, {months} — месяцев, {message} — сообщение зрителя' },
-      { key: 'readResubMessage', label: 'Читать сообщение зрителя', type: 'bool', desc: 'Проходит через те же фильтры, что и чат.' },
-      { key: 'announceGifts', label: 'Подарочные подписки', type: 'bool' },
-      { key: 'giftTemplate', label: 'Шаблон подарка', type: 'text', desc: '{user} — даритель, {recipient} — получатель' },
-      { key: 'massGiftTemplate', label: 'Шаблон пачки подарков', type: 'text', desc: '{user}, {count} — сколько подписок' },
-      { key: 'announceRaids', label: 'Рейды', type: 'bool' },
-      { key: 'raidTemplate', label: 'Шаблон рейда', type: 'text', desc: '{user} — канал-рейдер, {viewers} — зрителей' },
-      { key: 'raidMinViewers', label: 'Рейд от N зрителей', type: 'number' },
-      { key: 'alertVoice', label: 'Голос объявлений', type: 'voice', withDefault: true },
-      { key: 'alertsFirst', label: 'Объявления без очереди', type: 'bool', desc: 'Встают перед обычными сообщениями.' },
-      { key: 'alertChime', label: 'Фанфара перед объявлением', type: 'bool' },
-    ], tests: true },
     { title: 'Фильтры', fields: [
       { key: 'removeEmotes', label: 'Убирать смайлы Twitch', type: 'bool' },
       { key: 'removeLinks', label: 'Убирать ссылки', type: 'bool' },
@@ -113,6 +96,7 @@
       else if (m.type === 'toast') toast(m.text);
       else if (m.type === 'browserVoices') setBrowserVoices(m.voices);
       else if (m.type === 'piper') { piperState = m; renderPiper(); }
+      if (window.KRAlerts) window.KRAlerts.onMessage(m, S);
     };
     ws.onclose = () => {
       $('#chatBadge').className = 'badge bad'; $('#chatBadge').textContent = 'Сервер недоступен';
@@ -229,9 +213,6 @@
         }
         card.append(h('div', { class: 'field' }, h('label', { for: id }, f.label), input, f.desc ? h('div', { class: 'desc' }, f.desc) : null));
       }
-      if (group.tests) card.append(h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Проверить:'),
-        [['sub', 'Подписка'], ['resub', 'Переподписка'], ['subgift', 'Подарок'], ['submysterygift', 'Пачка подарков'], ['raid', 'Рейд']]
-          .map(([kind, label]) => h('button', { class: 'small', onclick: () => send({ type: 'testAlert', kind }) }, label))));
       if (group.title === 'Подключение к Twitch') card.append(h('div', { class: 'row' }, h('button', { onclick: () => send({ type: 'reconnect' }) }, 'Переподключиться')));
       form.append(card);
     }
@@ -259,7 +240,7 @@
   // ---------------- Очередь/история ----------------
   function renderAll() { syncControls(); renderState(); renderUserVoices(); renderHelp(); }
 
-  const srcTag = (src) => ({ reward: h('span', { class: 'tag reward' }, 'баллы'), bits: h('span', { class: 'tag bits' }, 'битсы'), test: h('span', { class: 'tag' }, 'тест'), sub: h('span', { class: 'tag reward' }, 'подписка'), raid: h('span', { class: 'tag bits' }, 'рейд'), replay: h('span', { class: 'tag' }, 'повтор') }[src] || null);
+  const srcTag = (src) => ({ reward: h('span', { class: 'tag reward' }, 'баллы'), bits: h('span', { class: 'tag bits' }, 'битсы'), test: h('span', { class: 'tag' }, 'тест'), sub: h('span', { class: 'tag reward' }, 'подписка'), resub: h('span', { class: 'tag reward' }, 'подписка'), subgift: h('span', { class: 'tag reward' }, 'подарок'), submysterygift: h('span', { class: 'tag reward' }, 'подарки'), follow: h('span', { class: 'tag reward' }, 'фоллов'), raid: h('span', { class: 'tag bits' }, 'рейд'), replay: h('span', { class: 'tag' }, 'повтор') }[src] || null);
   const time = (t) => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   function renderState() {
@@ -577,5 +558,7 @@
       row(`${m}`, 'Статус и список команд'));
   }
 
+  // общие помощники для alerts.js
+  window.KR = { $, $$, h, send: (m) => send(m), update: (p) => update(p), toast, getS: () => S, renderVoiceSelects: () => renderVoiceSelects() };
   connect();
 })();

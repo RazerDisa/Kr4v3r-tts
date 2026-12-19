@@ -4,10 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Settings } = require('./settings');
-const { App } = require('./app');
+const { App, fillTemplate: fillTemplateSafe } = require('./app');
 const { listEdgeVoices, synthesize, plan } = require('./tts');
 const { EFFECTS } = require('./effects');
 const piper = require('./piper');
+const media = require('./media');
+const twitch = require('./twitchapi');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -16,7 +18,7 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const settings = new Settings();
 const app = new App(settings);
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 function sendJson(res, code, data) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -37,6 +39,56 @@ const server = http.createServer(async (req, res) => {
     const type = buf.toString('ascii', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg';
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
     return res.end(buf);
+  }
+
+  // ---- Медиатека ----
+  const mediaMatch = p.match(/^\/media\/([^/]+)$/);
+  if (mediaMatch) return media.serve(req, res, decodeURIComponent(mediaMatch[1]));
+  if (p === '/api/media') return sendJson(res, 200, media.list());
+  if (p === '/api/media/upload' && req.method === 'POST') {
+    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    try {
+      const r = await media.saveStream(url.searchParams.get('name'), req);
+      toPanels({ type: 'media', list: media.list() });
+      return sendJson(res, 200, r);
+    } catch (e) { return sendJson(res, 400, { error: e.message }); }
+  }
+
+  // ---- Вход через Twitch ----
+  if (p === '/auth/twitch') return serveStatic(res, 'auth.html');
+  if (p === '/api/twitch/login') {
+    const clientId = settings.get('twitchClientId');
+    if (!clientId) return sendJson(res, 400, { error: 'сначала укажите Client ID' });
+    return sendJson(res, 200, { url: twitch.loginUrl(clientId, redirectUri()), redirectUri: redirectUri() });
+  }
+  if (p === '/api/twitch/token' && req.method === 'POST') {
+    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    let body = {};
+    try { body = JSON.parse(await readBody(req, 10000)); } catch (_) {}
+    if (!twitch.checkState(body.state)) return sendJson(res, 400, { error: 'ссылка для входа устарела — нажмите «Войти через Twitch» ещё раз' });
+    try {
+      const v = await twitch.validate(String(body.token || ''));
+      if (!v) return sendJson(res, 400, { error: 'Twitch не подтвердил вход' });
+      if (v.clientId !== settings.get('twitchClientId')) return sendJson(res, 400, { error: 'токен выдан другому приложению' });
+      settings.update({ twitchAuth: { token: String(body.token), login: v.login, userId: v.userId, scopes: v.scopes, expiresAt: v.expiresAt } });
+      app.log('system', `Вход через Twitch: ${v.login}`);
+      return sendJson(res, 200, { login: v.login });
+    } catch (e) { return sendJson(res, 502, { error: e.message }); }
+  }
+  if (p.startsWith('/api/twitch/')) {
+    const auth = settings.get('twitchAuth');
+    const clientId = settings.get('twitchClientId');
+    if (!auth?.token || !clientId) return sendJson(res, 401, { error: 'войдите через Twitch (вкладка «Уведомления»)' });
+    try {
+      const bid = await broadcasterId();
+      if (p === '/api/twitch/rewards') return sendJson(res, 200, await twitch.listRewards(auth, clientId, bid));
+      if (p === '/api/twitch/channel') return sendJson(res, 200, await twitch.getChannel(auth, clientId, bid));
+      if (p === '/api/twitch/categories') return sendJson(res, 200, await twitch.searchCategories(auth, clientId, url.searchParams.get('q') || ''));
+    } catch (e) {
+      const msg = e.status === 403 ? 'Twitch отказал: награды есть только у аффилиатов и партнёров, и нужен вход аккаунтом самого канала' : e.message;
+      return sendJson(res, e.status === 401 ? 401 : 502, { error: msg });
+    }
+    return sendJson(res, 404, { error: 'нет такого адреса' });
   }
 
   // ---- Piper ----
@@ -84,7 +136,10 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  let file = p === '/' ? 'panel.html' : p === '/player' || p === '/overlay' ? 'player.html' : p.slice(1);
+  return serveStatic(res, p === '/' ? 'panel.html' : p === '/player' || p === '/overlay' ? 'player.html' : p.slice(1));
+});
+
+function serveStatic(res, file) {
   const full = path.normalize(path.join(PUBLIC, file));
   if (!full.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(full, (err, data) => {
@@ -92,6 +147,49 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(data);
   });
+}
+
+async function readBody(req, limit) {
+  let size = 0; const chunks = [];
+  for await (const c of req) { size += c.length; if (size > limit) throw new Error('слишком большой запрос'); chunks.push(c); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+const redirectUri = () => `http://localhost:${PORT}/auth/twitch`;
+
+let bidCache = null;
+/** ID канала, который озвучиваем */
+async function broadcasterId() {
+  const auth = settings.get('twitchAuth');
+  const channel = settings.get('channel').toLowerCase();
+  if (!channel) throw new Error('не указан канал');
+  if (auth.login === channel) return auth.userId;
+  if (bidCache?.channel === channel) return bidCache.id;
+  const id = await twitch.userId(auth, settings.get('twitchClientId'), channel);
+  bidCache = { channel, id };
+  return id;
+}
+
+// ---- EventSub: фолловы и награды ----
+const eventsub = new twitch.EventSub();
+eventsub.on('follow', (f) => app.onFollow(f));
+eventsub.on('redemption', (r) => app.onRedemption(r));
+eventsub.on('log', (t) => app.log('system', t));
+eventsub.on('expired', () => {
+  app.log('error', 'Вход через Twitch устарел — войдите заново на вкладке «Уведомления»');
+  settings.update({ twitchAuth: {} });
+});
+eventsub.on('status', (st) => {
+  app.rewardsViaEventSub = st.state === 'connected' && (st.topics || []).includes('rewards');
+  if (st.state === 'connected') app.log('system', `Twitch EventSub: подключено (${(st.topics || []).join(', ')})${st.detail ? ' — ' + st.detail : ''}`);
+  else if (st.state === 'error') app.log('error', `Twitch EventSub: ${st.detail}`);
+  toPanels({ type: 'eventsub', status: st });
+});
+function startEventSub() {
+  eventsub.start({ clientId: settings.get('twitchClientId'), auth: settings.get('twitchAuth'), channel: settings.get('channel') });
+}
+settings.onChange((keys) => {
+  if (keys.some((k) => ['twitchClientId', 'twitchAuth', 'channel'].includes(k))) { bidCache = null; startEventSub(); }
 });
 
 // ---------------- WebSocket: панель и плееры ----------------
@@ -171,7 +269,8 @@ wss.on('connection', (ws, req) => {
   }
 
   panels.add(ws);
-  send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, effects: EFFECTS, browserVoices });
+  send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, effects: EFFECTS, browserVoices,
+    media: media.list(), eventsub: eventsub.status, redirectUri: redirectUri() });
   ws.on('close', () => panels.delete(ws));
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -214,6 +313,28 @@ wss.on('connection', (ws, req) => {
         if (!r.ok) send(ws, { type: 'toast', text: `Не добавлено: ${r.reason}` });
         break;
       }
+      case 'mediaDelete': media.remove(m.name); toPanels({ type: 'media', list: media.list() }); break;
+      case 'twitchLogout': settings.update({ twitchAuth: {} }); app.log('system', 'Выход из Twitch'); break;
+      case 'eventsubRestart': startEventSub(); break;
+      case 'streamUpdate': {
+        const auth = settings.get('twitchAuth');
+        if (!auth?.token) { send(ws, { type: 'toast', text: 'Сначала войдите через Twitch' }); break; }
+        if (!(auth.scopes || []).includes('channel:manage:broadcast')) { send(ws, { type: 'toast', text: 'Нет права менять трансляцию — войдите через Twitch заново' }); break; }
+        broadcasterId()
+          .then((bid) => twitch.updateChannel(auth, settings.get('twitchClientId'), bid, { title: m.title, gameId: m.gameId }))
+          .then(() => {
+            app.log('system', `Трансляция обновлена${typeof m.title === 'string' ? `: «${m.title.trim()}»` : ''}${m.gameName ? `, категория «${m.gameName}»` : ''}`);
+            send(ws, { type: 'streamUpdated' });
+          })
+          .catch((e) => send(ws, { type: 'toast', text: 'Не удалось обновить: ' + (e.status === 401 ? 'вход устарел' : e.status === 403 ? 'нет прав на этот канал' : e.message) }));
+        break;
+      }
+      case 'testReward': {
+        const r = settings.get('rewards').find((x) => x.id === m.id);
+        if (r) app.enqueueAlert({ kind: 'reward', conf: r, title: r.title,
+          text: fillTemplateSafe(r.text, { user: 'Тест', reward: r.title || 'Награда', input: r.readInput ? 'Привет, это проверка награды!' : '', cost: 100 }), displayName: 'Тест', login: 'test' });
+        break;
+      }
       case 'testAlert': {
         // имитация события Twitch — проходит тот же путь, что и настоящее
         const samples = {
@@ -221,9 +342,10 @@ wss.on('connection', (ws, req) => {
           resub: { kind: 'resub', login: 'test', displayName: 'Тест', months: 12, tier: '1', text: 'Год с вами, спасибо за стримы!' },
           subgift: { kind: 'subgift', login: 'test', displayName: 'Тест', recipient: 'Счастливчик' },
           submysterygift: { kind: 'submysterygift', login: 'test', displayName: 'Тест', giftCount: 5 },
-          raid: { kind: 'raid', login: 'test', displayName: 'Тест', raider: 'Тест', viewers: 42 },
+          raid: { kind: 'raid', login: 'test', displayName: 'Тест', raider: 'Тест', viewers: Number(m.viewers) || 42 },
         };
-        if (samples[m.kind]) app.onUserNotice({ emotes: '', text: '', ...samples[m.kind] });
+        if (m.kind === 'follow') { app.followed?.delete('test'); app.onFollow({ login: 'test', displayName: 'Тест' }); }
+        else if (samples[m.kind]) app.onUserNotice({ emotes: '', text: '', ...samples[m.kind] });
         break;
       }
       default: break;
@@ -238,6 +360,7 @@ function start() {
     server.listen(PORT, HOST, () => {
       server.off('error', reject);
       app.connectChat();
+      startEventSub();
       resolve({ port: PORT, panelUrl: `http://localhost:${PORT}/`, playerUrl: `http://localhost:${PORT}/player` });
     });
   });
@@ -245,6 +368,7 @@ function start() {
 
 function stop() {
   app.chat.disconnect();
+  eventsub.stop();
   clearInterval(app.tickTimer);
   for (const ws of wss.clients) ws.terminate();
   return new Promise((r) => server.close(() => r()));

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Kr4v3r TTS — вход через Twitch</title>
+<link rel="icon" href="/icon.png">
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0e0e10; color: #efeff1; font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+  .box { background: #18181b; border: 1px solid #2f2f35; border-radius: 14px; padding: 32px 40px; text-align: center; max-width: 460px; }
+  h1 { color: #bf94ff; font-size: 22px; margin: 0 0 12px; } p { color: #adadb8; line-height: 1.5; }
+  .ok h1 { color: #69f0ae; } .bad h1 { color: #ff6b6b; }
+</style>
+</head>
+<body>
+<div class="box" id="box"><h1>Вход через Twitch…</h1><p>Секунду, проверяем.</p></div>
+<script>
+(async () => {
+  const box = document.getElementById('box');
+  const show = (cls, title, text) => { box.className = 'box ' + cls; box.innerHTML = ''; const h = document.createElement('h1'); h.textContent = title; const p = document.createElement('p'); p.textContent = text; box.append(h, p); };
+  // Twitch возвращает токен во фрагменте адреса (#access_token=…) — он не уходит ни на какой сервер, кроме этого приложения
+  const q = new URLSearchParams(location.hash.slice(1));
+  const err = new URLSearchParams(location.search);
+  history.replaceState(null, '', location.pathname);
+  if (err.get('error')) return show('bad', 'Вход отменён', err.get('error_description') || err.get('error'));
+  if (!q.get('access_token')) return show('bad', 'Нет данных для входа', 'Откройте панель и нажмите «Войти через Twitch».');
+  try {
+    const r = await fetch('/api/twitch/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: q.get('access_token'), state: q.get('state') }) }).then((x) => x.json());
+    if (r.error) return show('bad', 'Не получилось', r.error);
+    show('ok', 'Готово, ' + r.login + '!', 'Вход выполнен. Эту вкладку можно закрыть и вернуться в Kr4v3r TTS.');
+    setTimeout(() => window.close(), 2500);
+  } catch (e) { show('bad', 'Не получилось', e.message); }
+})();
+</script>
+</body>
+</html>

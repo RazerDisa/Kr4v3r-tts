@@ -1,6 +1,6 @@
 {
   "name": "kr4v3r-tts",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Озвучка сообщений из чата Twitch для стрима (OBS)",
   "main": "electron/main.js",
   "scripts": {

@@ -7,6 +7,9 @@
   const subEl = document.getElementById('sub');
   const statusEl = document.getElementById('status');
   const unlockEl = document.getElementById('unlock');
+  const alertEl = document.getElementById('alert');
+  const alertMediaEl = alertEl.querySelector('.media');
+  const alertTextEl = alertEl.querySelector('.text');
 
   let settings = { volume: 80, chime: true, alertChime: true, showSubtitles: true, maxDuration: 30 };
   let ws = null;
@@ -93,62 +96,149 @@
   function stopCurrent() {
     if (current) { const c = current; current = null; c.stop(); }
     hideSub();
+    hideAlert();
+  }
+
+  function hideAlert() {
+    alertEl.classList.remove('show');
+    for (const el of alertMediaEl.querySelectorAll('video,audio')) { el.pause(); el.removeAttribute('src'); el.load(); }
+    alertMediaEl.innerHTML = '';
+  }
+
+  // запустить медиа (видео/аудио), при блокировке автозапуска — попросить клик
+  function startMedia(el, onFail) {
+    el.play().catch((e) => {
+      if (e.name === 'NotAllowedError') askUnlock(() => el.play().catch(() => onFail('браузер блокирует звук')));
+      else onFail(e.message);
+    });
+  }
+
+  /**
+   * Уведомление со своим видео/картинкой/звуком.
+   * Возвращает { mediaDone, audibleDone, stop, setVolume }:
+   *  audibleDone — когда закончился звук (видео или отдельный звук), mediaDone — когда пора убирать карточку.
+   */
+  function showAlertCard(m) {
+    const a = m.alertMedia;
+    hideAlert();
+    alertEl.className = 'pos-' + (a.position || 'center');
+    alertTextEl.innerHTML = '';
+    if (a.title) { const t = document.createElement('span'); t.className = 'title'; t.textContent = a.title; alertTextEl.append(t); }
+    if (m.text) alertTextEl.append(document.createTextNode(m.text));
+    const players = [];
+    const vol = () => Math.min(1, (a.volume / 100) * (settings.volume / 100));
+    const waits = [];
+    const audible = [];
+    const err = (msg) => send({ type: 'error', message: 'уведомление: ' + msg });
+    const ended = (el) => new Promise((r) => { el.onended = r; el.onerror = () => { err('файл не воспроизводится'); r(); }; });
+
+    if (a.media && a.mediaKind === 'video') {
+      const v = document.createElement('video');
+      v.src = a.media; v.playsInline = true; v.volume = vol();
+      alertMediaEl.append(v); players.push(v);
+      const p = ended(v); waits.push(p); audible.push(p);
+      startMedia(v, err);
+    } else if (a.media && a.mediaKind === 'audio') {
+      const au = new Audio(a.media); au.volume = vol(); players.push(au);
+      const p = ended(au); waits.push(p); audible.push(p);
+      startMedia(au, err);
+    } else if (a.media) {
+      const img = document.createElement('img'); img.src = a.media; alertMediaEl.append(img);
+    }
+    if (a.sound) {
+      const au = new Audio(a.sound); au.volume = vol(); players.push(au);
+      const p = ended(au); waits.push(p); audible.push(p);
+      startMedia(au, err);
+    }
+    // картинка/текст держатся не меньше заданного времени
+    waits.push(new Promise((r) => setTimeout(r, (a.duration || 8) * 1000)));
+    requestAnimationFrame(() => alertEl.classList.add('show'));
+    return {
+      audibleDone: Promise.all(audible),
+      mediaDone: Promise.all(waits),
+      setVolume: () => players.forEach((p) => { p.volume = vol(); }),
+      stop: hideAlert,
+    };
   }
 
   async function play(m) {
     stopCurrent();
     let done = false;
+    let card = null;
     const finish = (err) => {
       if (done) return; done = true;
       clearTimeout(limitTimer);
       if (err) send({ type: 'error', message: err });
       if (current && current.id === m.id) current = null;
       hideSub();
+      if (card) card.stop();
       send({ type: 'ended', id: m.id });
     };
     const limitTimer = setTimeout(() => { if (current && current.id === m.id) current.stop(); finish(); }, (m.maxDuration || settings.maxDuration) * 1000 + 1000);
     current = { id: m.id, stop: () => finish() };
 
-    await chime(m.alert);
-    if (done) return;
-    showSub(m.displayName, m.text, m.alert);
+    // обычное сообщение или уведомление без своих файлов
+    if (!m.alertMedia || (!m.alertMedia.media && !m.alertMedia.sound)) {
+      if (m.alertMedia ? m.alertMedia.chime : true) await chime(m.alert);
+      if (done) return;
+      showSub(m.displayName, m.text, m.alert);
+      if (m.noSpeech) { setTimeout(() => finish(), ((m.alertMedia && m.alertMedia.duration) || 5) * 1000); return; }
+      return speak(m, () => finish(), (e) => finish(e));
+    }
 
-    if (m.audioUrl) {
-      const audio = new Audio(m.audioUrl);
-      let fx = null;
-      if (m.effect && m.effect !== 'none') {
-        try {
-          audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-          fx = TTSEffects.attach(audioCtx, audio, m.effect, settings.volume / 100);
-          if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
-        } catch (e) { fx = null; send({ type: 'error', message: 'эффект не применился: ' + e.message }); }
-      }
-      if (!fx) audio.volume = settings.volume / 100;
-      current.setVolume = (v) => { if (fx) fx.setVolume(v); else audio.volume = v; };
-      const cleanup = () => { audio.pause(); audio.removeAttribute('src'); if (fx) fx.stop(); };
-      current.stop = () => { cleanup(); finish(); };
-      // эхо и реверберация «звенят» после конца речи — даём им дозвучать
-      audio.onended = () => setTimeout(() => { if (fx) fx.stop(); finish(); }, fx ? fx.tail * 1000 : 0);
-      audio.onerror = () => { cleanup(); finish('не удалось воспроизвести аудио'); };
+    // уведомление со своим видео / картинкой / звуком
+    card = showAlertCard(m);
+    current.setVolume = () => card.setVolume();
+    if (m.noSpeech) { await card.mediaDone; return finish(); }
+    if (m.alertMedia.speakMode !== 'together') await card.audibleDone; // сначала видео/звук, потом голос
+    if (done) return;
+    let speechDone;
+    const speechP = new Promise((r) => { speechDone = r; });
+    speak(m, () => speechDone(), (e) => { send({ type: 'error', message: e }); speechDone(); });
+    await Promise.all([speechP, card.mediaDone]);
+    finish();
+  }
+
+  /** Озвучить текст сообщения: готовый файл с сервера или голос браузера */
+  async function speak(m, onDone, onError) {
+    const c = current;
+    if (!c || c.id !== m.id) return;
+    if (!m.audioUrl) return speakBrowser(m, onDone, onError);
+    const audio = new Audio(m.audioUrl);
+    let fx = null;
+    if (m.effect && m.effect !== 'none') {
       try {
-        await audio.play();
-        if (fx && audioCtx.state !== 'running') askUnlock(() => audioCtx.resume());
-      } catch (e) {
-        if (e.name === 'NotAllowedError') askUnlock(() => { audioCtx && audioCtx.resume(); audio.play().catch(() => finish('браузер блокирует звук')); });
-        else finish(e.message);
-      }
-    } else {
-      speakBrowser(m, finish);
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        fx = TTSEffects.attach(audioCtx, audio, m.effect, settings.volume / 100);
+        if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+      } catch (e) { fx = null; send({ type: 'error', message: 'эффект не применился: ' + e.message }); }
+    }
+    if (!fx) audio.volume = settings.volume / 100;
+    const prevSetVolume = c.setVolume;
+    c.setVolume = (v) => { if (prevSetVolume) prevSetVolume(v); if (fx) fx.setVolume(v); else audio.volume = v; };
+    const cleanup = () => { audio.pause(); audio.removeAttribute('src'); if (fx) fx.stop(); };
+    const prevStop = c.stop;
+    c.stop = () => { cleanup(); prevStop(); };
+    // эхо и реверберация «звенят» после конца речи — даём им дозвучать
+    audio.onended = () => setTimeout(() => { if (fx) fx.stop(); onDone(); }, fx ? fx.tail * 1000 : 0);
+    audio.onerror = () => { cleanup(); onError('не удалось воспроизвести аудио'); };
+    try {
+      await audio.play();
+      if (fx && audioCtx.state !== 'running') askUnlock(() => audioCtx.resume());
+    } catch (e) {
+      if (e.name === 'NotAllowedError') askUnlock(() => { audioCtx && audioCtx.resume(); audio.play().catch(() => onError('браузер блокирует звук')); });
+      else onError(e.message);
     }
   }
 
-  function speakBrowser(m, finish) {
+  function speakBrowser(m, onDone, onError) {
     const b = m.browser || {};
     const segments = b.segments && b.segments.length ? b.segments : [{ lang: 'ru', voice: '', text: m.speech }];
     // громкость Web Speech нельзя поменять на лету — применится к следующему сообщению
     const stop = TTSSpeech.speak(segments, { rate: b.rate, pitch: b.pitch, volume: settings.volume / 100 },
-      () => finish(), (err) => finish(err));
-    current.stop = () => { stop(); finish(); };
+      () => onDone(), (err) => onError(err));
+    const prevStop = current.stop;
+    current.stop = () => { stop(); prevStop(); };
   }
 
   function askUnlock(cb) {

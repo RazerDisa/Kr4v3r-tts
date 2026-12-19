@@ -4,11 +4,25 @@ const crypto = require('crypto');
 const { TwitchChat } = require('./twitch');
 const { synthesize, plan } = require('./tts');
 const { EFFECTS } = require('./effects');
+const media = require('./media');
 const { cleanMessage, removeEmotes } = require('./textfilter');
 
 const ACCESS_RANK = { everyone: 0, subscribers: 1, vip: 2, moderators: 3 };
 const HISTORY_SIZE = 50;
 const LOG_SIZE = 200;
+
+const ALERT_TITLES = { follow: 'Фоллов', sub: 'Подписка', resub: 'Переподписка', subgift: 'Подарок', submysterygift: 'Подарки', raid: 'Рейд', reward: 'Награда' };
+
+function tierName(tier) {
+  return { Prime: 'Prime', 1: 'первого уровня', 2: 'второго уровня', 3: 'третьего уровня' }[tier || '1'] || 'первого уровня';
+}
+
+/** 1 месяц, 2 месяца, 5 месяцев */
+function plural(n, one, few, many) {
+  const a = Math.abs(n) % 100, b = a % 10;
+  const w = a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+  return `${n} ${w}`;
+}
 
 function fillTemplate(tpl, vars) {
   return String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)).replace(/\s+/g, ' ').trim();
@@ -101,6 +115,11 @@ class App extends EventEmitter {
     const isBits = s.minBits > 0 && m.bits >= s.minBits;
     const paid = isReward || isBits;
     if (m.rewardId && !isReward) this.log('system', `Награда с текстом от ${m.displayName}, ID: ${m.rewardId}`);
+    // награды из вкладки «Награды»: если EventSub не подключён, награды с текстом ловим через чат
+    if (m.rewardId && !this.rewardsViaEventSub) {
+      const r = this.findReward(m.rewardId, '');
+      if (r) this.onRedemption({ login, displayName: m.displayName, rewardId: m.rewardId, rewardTitle: r.title, input: m.text });
+    }
 
     // смайлы удаляем по исходному тексту — позиции в теге emotes относятся к нему
     let text = s.removeEmotes && m.emotes ? removeEmotes(raw, m.emotes) : raw;
@@ -132,70 +151,86 @@ class App extends EventEmitter {
     if (res.ok) this.lastByUser.set(login, now);
   }
 
-  // ---------------- Подписки и рейды ----------------
+  // ---------------- Уведомления: фолловы, подписки, рейды, награды ----------------
 
   onUserNotice(n) {
     const s = this.settings.data;
+    const kind = n.kind;
+    const conf = s.alerts[kind];
+    if (!conf || !conf.enabled) return;
+    if (kind === 'subgift' && n.partOfMassGift) return; // подарок из «пачки» объявляется одной фразой
+    if (kind === 'raid' && n.viewers < conf.minViewers) return;
     const anon = !n.login || n.login === 'ananonymousgifter';
-    const user = anon ? 'Аноним' : n.displayName;
-    let template = null;
+    const user = kind === 'raid' ? (n.raider || n.displayName) : anon ? 'Аноним' : n.displayName;
     let message = '';
-    switch (n.kind) {
-      case 'sub':
-        if (!s.announceSubs) return;
-        template = n.tier === 'Prime' ? s.primeTemplate : s.subTemplate;
-        break;
-      case 'resub':
-        if (!s.announceResubs) return;
-        template = s.resubTemplate;
-        if (s.readResubMessage && n.text && !s.bannedUsers.includes(n.login)) {
-          const raw = s.removeEmotes && n.emotes ? removeEmotes(n.text, n.emotes) : n.text;
-          const c = cleanMessage(raw, {}, s);
-          if (!c.blocked) message = c.text;
-        }
-        break;
-      case 'subgift':
-        if (!s.announceGifts || n.partOfMassGift) return;
-        template = s.giftTemplate;
-        break;
-      case 'submysterygift':
-        if (!s.announceGifts) return;
-        template = s.massGiftTemplate;
-        break;
-      case 'raid':
-        if (!s.announceRaids || n.viewers < s.raidMinViewers) return;
-        template = s.raidTemplate;
-        break;
-      default:
-        return;
+    if (kind === 'resub' && conf.readMessage && n.text && !s.bannedUsers.includes(n.login)) {
+      const raw = s.removeEmotes && n.emotes ? removeEmotes(n.text, n.emotes) : n.text;
+      const c = cleanMessage(raw, {}, s);
+      if (!c.blocked) message = c.text;
     }
+    const months = n.months || 1;
     const vars = {
-      user: n.kind === 'raid' ? (n.raider || user) : user,
-      months: n.months || 1, tier: n.tier || '1', recipient: n.recipient || 'зрителю',
-      count: n.giftCount || 1, viewers: n.viewers || 0, message,
+      user, tier: n.tier || '1', tierName: tierName(n.tier), months, monthsText: plural(months, 'месяц', 'месяца', 'месяцев'),
+      streak: n.streak || months, recipient: n.recipient || 'зрителю',
+      count: n.giftCount || 1, countText: plural(n.giftCount || 1, 'подписку', 'подписки', 'подписок'),
+      viewers: n.viewers || 0, viewersText: plural(n.viewers || 0, 'зритель', 'зрителя', 'зрителей'), message,
     };
-    const text = fillTemplate(template, vars);
-    if (!text) return;
-    this.enqueueAlert({ kind: n.kind, text, displayName: vars.user, login: n.login, msgId: n.id });
+    // большой рейд — свои видео и звук
+    let media = { media: conf.media, sound: conf.sound };
+    if (kind === 'raid' && conf.bigViewers > 0 && n.viewers >= conf.bigViewers && (conf.bigMedia || conf.bigSound)) {
+      media = { media: conf.bigMedia || conf.media, sound: conf.bigSound || conf.sound };
+    }
+    this.enqueueAlert({ kind, conf: { ...conf, ...media }, text: fillTemplate(conf.text, vars), displayName: user, login: n.login, msgId: n.id });
   }
 
-  /** Объявление (подписка/рейд): без фильтров, кулдаунов и задержки */
-  enqueueAlert({ kind, text, displayName, login = '', msgId = null }) {
+  onFollow(f) {
+    const conf = this.settings.data.alerts.follow;
+    if (!conf.enabled || this.settings.data.bannedUsers.includes(f.login)) return;
+    // Twitch иногда присылает повтор, если зритель отписался и подписался снова — объявляем один раз за сессию
+    this.followed = this.followed || new Set();
+    if (this.followed.has(f.login)) return;
+    this.followed.add(f.login);
+    this.enqueueAlert({ kind: 'follow', conf, text: fillTemplate(conf.text, { user: f.displayName }), displayName: f.displayName, login: f.login });
+  }
+
+  /** Найти настроенную награду: по ID, иначе по названию */
+  findReward(rewardId, title) {
+    const list = this.settings.data.rewards.filter((r) => r.enabled);
+    return list.find((r) => r.rewardId && r.rewardId === rewardId)
+      || list.find((r) => !r.rewardId && r.title && r.title.toLowerCase() === String(title || '').toLowerCase()) || null;
+  }
+
+  onRedemption(r) {
+    const conf = this.findReward(r.rewardId, r.rewardTitle);
+    if (!conf) return;
+    const s = this.settings.data;
+    let input = '';
+    if (conf.readInput && r.input && !s.bannedUsers.includes(r.login)) {
+      const c = cleanMessage(r.input, {}, s);
+      if (!c.blocked) input = c.text;
+    }
+    const text = fillTemplate(conf.text, { user: r.displayName, reward: r.rewardTitle || conf.title, input, cost: r.cost || '' });
+    this.enqueueAlert({ kind: 'reward', conf, text, displayName: r.displayName, login: r.login, title: r.rewardTitle || conf.title });
+  }
+
+  /** Уведомление в очередь: без фильтров, кулдаунов и задержки */
+  enqueueAlert({ kind, conf, text, displayName, login = '', msgId = null, title = '' }) {
     const s = this.settings.data;
     const voice = this.settings.findVoice(s.alertVoice) || this.settings.defaultVoice();
-    if (!voice) return this.reject(displayName, 'нет ни одного включённого голоса');
+    if (!voice && conf.speak) return this.reject(displayName, 'нет ни одного включённого голоса');
     const item = {
-      id: crypto.randomUUID(), msgId, login, displayName,
-      source: kind === 'raid' ? 'raid' : 'sub', alert: true,
+      id: crypto.randomUUID(), msgId, login, displayName, source: kind, alert: true, title,
       text: Array.from(text).slice(0, 400).join(''),
-      voiceId: voice.id, createdAt: Date.now(), readyAt: Date.now(),
+      voiceId: voice?.id || '', createdAt: Date.now(), readyAt: Date.now(),
+      alertCfg: { media: conf.media || '', sound: conf.sound || '', volume: conf.volume ?? 80, duration: conf.duration || 8, speak: conf.speak !== false },
     };
+    if (!item.text && !item.alertCfg.media && !item.alertCfg.sound) return { ok: false };
     if (s.alertsFirst) {
-      // после других объявлений, но раньше обычных сообщений
+      // после других уведомлений, но раньше обычных сообщений
       const idx = this.queue.findIndex((i) => !i.alert);
       this.queue.splice(idx === -1 ? this.queue.length : idx, 0, item);
     } else this.queue.push(item);
-    this.log('accept', `Объявление: ${item.text}`);
+    this.log('accept', `${ALERT_TITLES[kind] || 'Уведомление'}: ${item.text || title || '(видео)'}`);
     this.emit('state');
     this.prefetch();
     this.tick();
@@ -412,7 +447,7 @@ class App extends EventEmitter {
   replay(historyId) {
     const h = this.history.find((i) => i.id === historyId);
     if (!h) return;
-    if (h.alert) return this.enqueueAlert({ kind: h.source, text: h.text, displayName: h.displayName, login: h.login });
+    if (h.alert) return this.enqueueAlert({ kind: h.source, conf: h.alertCfg || {}, text: h.text, displayName: h.displayName, login: h.login, title: h.title });
     this.enqueue({ text: h.text, login: h.login, displayName: h.displayName, voiceId: h.voiceId, source: 'replay', bypassLimit: true, allowInline: false });
   }
 
@@ -452,6 +487,7 @@ class App extends EventEmitter {
 
   prepare(item) {
     if (item._prep) return item._prep;
+    if (item.alert && (!item.alertCfg?.speak || !item.text)) { item._prep = Promise.resolve(null); return item._prep; }
     const { voice, rate, pitch } = this.voiceParams(item);
     if (!voice || voice.engine === 'browser') { item._prep = Promise.resolve(null); return item._prep; }
     item._prep = synthesize(this.speechText(item), voice, { rate, pitch, detect: this.settings.get('detectLanguage') })
@@ -490,7 +526,22 @@ class App extends EventEmitter {
       alert: item.alert ? item.source : null,
       effect: voice?.effect || 'none',
     };
-    if (ok) msg.audioUrl = `/audio/${item.id}.mp3`;
+    const MEDIA_MAX = 60;
+    if (item.alert) {
+      const c = item.alertCfg || {};
+      const url = (f) => (f && media.resolve(f) ? `/media/${encodeURIComponent(f)}` : '');
+      msg.alertMedia = {
+        media: url(c.media), mediaKind: c.media ? (media.typeOf(c.media) || [''])[0] : '',
+        sound: url(c.sound), volume: c.volume ?? 80, duration: c.duration || 8,
+        position: s.alertPosition, speakMode: s.alertSpeakMode, title: item.title || '',
+        chime: s.alertChime && !c.media && !c.sound,
+      };
+      if (c.media && !msg.alertMedia.media) this.log('error', `Файл уведомления не найден: ${c.media}`);
+      if (c.sound && !msg.alertMedia.sound) this.log('error', `Файл звука не найден: ${c.sound}`);
+      msg.maxDuration = s.maxDuration + MEDIA_MAX;
+    }
+    if (item.alert && (!item.alertCfg?.speak || !item.text)) msg.noSpeech = true;
+    else if (ok) msg.audioUrl = `/audio/${item.id}.mp3`;
     else {
       // голос браузера (или запасной вариант, если синтез на сервере не удался):
       // плеер читает куски по очереди, каждый голосом своего языка
@@ -503,7 +554,7 @@ class App extends EventEmitter {
     // страховка: если плеер не сообщил о завершении — идём дальше
     this.safetyTimer = setTimeout(() => {
       if (this.current === item) { this.log('error', 'Плеер не ответил — пропускаю сообщение'); this.skip(); }
-    }, (s.maxDuration + 10) * 1000);
+    }, ((msg.maxDuration || s.maxDuration) + 10) * 1000);
   }
 
   /** Плеер закончил сообщение */
@@ -534,4 +585,4 @@ class App extends EventEmitter {
   }
 }
 
-module.exports = { App, fillTemplate };
+module.exports = { App, fillTemplate, plural, tierName };
