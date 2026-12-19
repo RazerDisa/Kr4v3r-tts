@@ -2,9 +2,15 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#18181b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kr4v3r TTS">
 <title>Kr4v3r TTS</title>
 <link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="panel.css">
 </head>
 <body>
@@ -15,12 +21,12 @@
     <span id="playerBadge" class="badge">Плеер: —</span>
   </div>
   <nav>
-    <button data-tab="main" class="active">Управление</button>
-    <button data-tab="settings">Настройки</button>
-    <button data-tab="alerts">Уведомления</button>
-    <button data-tab="rewards">Награды</button>
-    <button data-tab="voices">Голоса</button>
-    <button data-tab="help">Справка</button>
+    <button data-tab="main" class="active"><i>🎛️</i><b class="l">Управление</b><b class="s">Пульт</b></button>
+    <button data-tab="alerts"><i>🔔</i><b class="l">Уведомления</b><b class="s">Алерты</b></button>
+    <button data-tab="rewards"><i>🎁</i><b class="l">Награды</b><b class="s">Награды</b></button>
+    <button data-tab="voices"><i>🎤</i><b class="l">Голоса</b><b class="s">Голоса</b></button>
+    <button data-tab="settings"><i>⚙️</i><b class="l">Настройки</b><b class="s">Опции</b></button>
+    <button data-tab="help"><i>❔</i><b class="l">Справка</b><b class="s">Справка</b></button>
   </nav>
 </header>
 
@@ -55,7 +61,7 @@
       <div class="card">
         <h2>Сейчас звучит</h2>
         <div id="current" class="current empty">Тишина</div>
-        <h2>Тест</h2>
+        <h2 id="testH2">Тест</h2>
         <div class="test">
           <input id="testText" placeholder="Текст для проверки" value="Привет, чат! Это проверка озвучки. Let's go, GG!">
           <select id="testVoice"></select>
@@ -92,6 +98,25 @@
 
   <!-- ======== Настройки ======== -->
   <section id="tab-settings" class="tab">
+    <div class="card" id="remoteCard">
+      <div class="cardHead">
+        <h2>📱 Доступ с телефона</h2>
+        <span id="remoteBadge" class="badge"></span>
+      </div>
+      <div class="remoteGrid">
+        <div>
+          <label class="switch big"><input type="checkbox" id="remoteToggle"><span></span> Открыть панель для телефона и планшета</label>
+          <p class="hint">Телефон должен быть в той же сети Wi‑Fi, что и компьютер. Вход — по паролю, без него панель с других устройств не откроется.</p>
+          <div class="row" id="remotePwRow">
+            <input type="password" id="remotePw" class="grow" placeholder="Новый пароль (от 6 символов)" autocomplete="new-password">
+            <button id="remotePwBtn">Сохранить пароль</button>
+          </div>
+          <div class="hint" id="remotePwState"></div>
+          <div class="row" id="remoteDevices"></div>
+        </div>
+        <div id="remoteAddr"></div>
+      </div>
+    </div>
     <div id="settingsForm" class="grid"></div>
     <div class="row"><button id="resetBtn" class="danger">Сбросить настройки по умолчанию</button></div>
   </section>
@@ -189,7 +214,7 @@
   <section id="tab-voices" class="tab">
     <div class="card">
       <h2>Голоса</h2>
-      <p class="hint">
+      <details class="howto"><summary>Как настраивать голоса</summary><p class="hint">
         <b>Имя</b> — то, что зрители пишут в <code>!голос имя</code>. Движки: <b>edge</b> — нейронные голоса Microsoft (нужен интернет),
         <b>google</b> — голос Google Переводчика (в поле «Голос» — код языка: ru, uk, en, ja…),
         <b>piper</b> — свои офлайн-голоса (см. блок «Свои голоса — Piper» ниже),
@@ -198,7 +223,7 @@
         Зрители могут добавить эффект к любому голосу через плюс: <code>!голос дмитрий+эхо</code>.<br>
         <b>Русский и английский:</b> английские слова в сообщении читает «голос для английского». Если поле пустое, он подбирается сам:
         мультиязычные голоса читают оба языка, остальным достаётся английский напарник того же пола (Дмитрий → Guy, Светлана → Jenny).
-      </p>
+      </p></details>
       <div class="tableScroll"><table class="voices">
         <thead><tr><th>Вкл</th><th>Имя</th><th>Синонимы (через запятую)</th><th>Движок</th><th>Голос</th><th>Голос для английского</th><th>Скорость %</th><th>Высота Гц</th><th>Эффект</th><th></th></tr></thead>
         <tbody id="voicesBody"></tbody>
@@ -299,10 +324,18 @@
   </section>
 </main>
 
+<!-- мини-пульт для телефона: что звучит, очередь, пауза, пропуск -->
+<div id="miniBar">
+  <div class="mbNow" id="mbNow"><span class="who"></span><span class="txt"></span></div>
+  <button id="mbQueue" class="mbBtn" title="Очередь">0</button>
+  <button id="mbPause" class="mbBtn" title="Пауза">⏸</button>
+  <button id="mbSkip" class="mbBtn warn" title="Пропустить">⏭</button>
+</div>
 <div id="toast"></div>
 <script src="effects.js"></script>
 <script src="speech.js"></script>
 <script src="panel.js"></script>
 <script src="alerts.js"></script>
+<script src="remote.js"></script>
 </body>
 </html>

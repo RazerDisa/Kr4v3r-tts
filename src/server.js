@@ -10,6 +10,8 @@ const { EFFECTS } = require('./effects');
 const piper = require('./piper');
 const media = require('./media');
 const twitch = require('./twitchapi');
+const remote = require('./remote');
+const QRCode = require('qrcode');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -18,7 +20,7 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const settings = new Settings();
 const app = new App(settings);
 
-const MIME = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = { '.json': 'application/manifest+json', '.webm': 'video/webm', '.mp4': 'video/mp4', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 function sendJson(res, code, data) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -27,9 +29,56 @@ function sendJson(res, code, data) {
 
 const previewCache = new Map();
 
-const server = http.createServer(async (req, res) => {
+// Обработчик запросов — общий для основного сервера (127.0.0.1) и серверов в локальной сети
+async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  const local = remote.isLocalReq(req);
+
+  // ---- Вход с телефона/планшета ----
+  if (!local) {
+    if (!settings.get('remoteAccess')) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Доступ с других устройств выключен в Kr4v3r TTS'); }
+    if (p === '/login') return serveStatic(res, 'login.html');
+    if (p === '/icon.png' || p === '/manifest.json') return serveStatic(res, p.slice(1));
+    if (p === '/api/remote/login' && req.method === 'POST') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'запрещено' });
+      const ip = req.socket.remoteAddress;
+      const wait = remote.loginBlocked(ip);
+      if (wait) return sendJson(res, 429, { error: `Слишком много попыток. Попробуйте через ${wait} мин.` });
+      let body = {};
+      try { body = JSON.parse(await readBody(req, 2000)); } catch (_) {}
+      if (!remote.checkPassword(body.password, settings.get('remotePassword'))) {
+        remote.loginFailed(ip);
+        app.log('reject', `Доступ с телефона: неверный пароль (${ip})`);
+        return sendJson(res, 401, { error: 'Неверный пароль' });
+      }
+      remote.loginOk(ip);
+      const token = remote.newSession(settings, deviceName(req));
+      app.log('system', `Доступ с телефона: вход с ${deviceName(req)} (${ip})`);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': remote.sessionCookie(token) });
+      return res.end('{"ok":true}');
+    }
+    if (!remote.hasSession(settings, req)) {
+      if (p.startsWith('/api/') || p.startsWith('/audio/') || p.startsWith('/media/')) return sendJson(res, 401, { error: 'нужно войти' });
+      res.writeHead(302, { Location: '/login' });
+      return res.end();
+    }
+    if (p === '/api/remote/logout' && req.method === 'POST') {
+      remote.dropSession(settings, req);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': remote.clearCookie() });
+      return res.end('{"ok":true}');
+    }
+    // вход через Twitch возвращается на localhost — только на самом компьютере
+    if (p === '/auth/twitch' || p === '/api/twitch/token' || p === '/api/twitch/login') return sendJson(res, 403, { error: 'Вход через Twitch — только на компьютере, где запущена программа' });
+  }
+  if (p === '/login') { res.writeHead(302, { Location: '/' }); return res.end(); }
+  if (p === '/api/remote/qr') {
+    const target = url.searchParams.get('url');
+    if (!remote.addresses(PORT).some((a) => a.url === target)) return sendJson(res, 400, { error: 'неизвестный адрес' });
+    const svg = await QRCode.toString(target, { type: 'svg', margin: 1, color: { dark: '#000000', light: '#ffffff' } });
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+    return res.end(svg);
+  }
 
   // mp3 для плеера
   const audioMatch = p.match(/^\/audio\/([\w-]+)\.mp3$/);
@@ -46,7 +95,7 @@ const server = http.createServer(async (req, res) => {
   if (mediaMatch) return media.serve(req, res, decodeURIComponent(mediaMatch[1]));
   if (p === '/api/media') return sendJson(res, 200, media.list());
   if (p === '/api/media/upload' && req.method === 'POST') {
-    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: 'запрещено' });
     try {
       const r = await media.saveStream(url.searchParams.get('name'), req);
       toPanels({ type: 'media', list: media.list() });
@@ -62,7 +111,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { url: twitch.loginUrl(clientId, redirectUri()), redirectUri: redirectUri() });
   }
   if (p === '/api/twitch/token' && req.method === 'POST') {
-    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: 'запрещено' });
     let body = {};
     try { body = JSON.parse(await readBody(req, 10000)); } catch (_) {}
     if (!twitch.checkState(body.state)) return sendJson(res, 400, { error: 'ссылка для входа устарела — нажмите «Войти через Twitch» ещё раз' });
@@ -98,7 +147,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/api/piper/upload' && req.method === 'POST') {
     // загрузка своего файла голоса — только со страниц этой программы
-    if (!isLocalOrigin(req.headers.origin)) return sendJson(res, 403, { error: 'запрещено' });
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: 'запрещено' });
     const fileName = url.searchParams.get('name') || '';
     const chunks = [];
     let size = 0;
@@ -137,7 +186,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   return serveStatic(res, p === '/' ? 'panel.html' : p === '/player' || p === '/overlay' ? 'player.html' : p.slice(1));
-});
+}
+const server = http.createServer(handle);
+
+function deviceName(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  const m = ua.match(/iPhone|iPad|Android[^;)]*|Windows|Macintosh|Linux/);
+  return m ? m[0].trim() : 'устройство';
+}
+// запрос со страницы этого же сервера (для телефона — тот же адрес, по которому он зашёл)
+function sameOrigin(req) {
+  if (remote.isLocalReq(req)) return isLocalOrigin(req.headers.origin);
+  return req.headers.origin === `http://${req.headers.host}`;
+}
 
 function serveStatic(res, file) {
   const full = path.normalize(path.join(PUBLIC, file));
@@ -190,10 +251,34 @@ function startEventSub() {
 }
 settings.onChange((keys) => {
   if (keys.some((k) => ['twitchClientId', 'twitchAuth', 'channel'].includes(k))) { bidCache = null; startEventSub(); }
+  if (keys.includes('remoteAccess')) applyRemote();
 });
 
 // ---------------- WebSocket: панель и плееры ----------------
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+function onUpgrade(req, socket, head) {
+  const url = new URL(req.url, 'http://localhost');
+  const local = remote.isLocalReq(req);
+  const ok = url.pathname === '/ws' && (local
+    ? isLocalOrigin(req.headers.origin)
+    : settings.get('remoteAccess') && remote.hasSession(settings, req) && sameOrigin(req));
+  if (!ok) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+}
+server.on('upgrade', onUpgrade);
+
+// ---- Доступ с телефона ----
+const lan = new remote.LanListeners(PORT, handle, onUpgrade, (t) => app.log('error', t));
+function remoteStatus() {
+  return { type: 'remote', enabled: settings.get('remoteAccess'), port: PORT, addresses: remote.addresses(PORT),
+    listening: lan.listening(), errors: lan.errors };
+}
+function kickRemote() { for (const ws of wss.clients) if (!ws.isLocal) ws.close(4001, 'logout'); }
+async function applyRemote() {
+  await lan.setEnabled(settings.get('remoteAccess'));
+  if (!settings.get('remoteAccess')) kickRemote();
+  toPanels(remoteStatus());
+}
 const panels = new Set();
 let browserVoices = [];
 const players = new Set();
@@ -243,11 +328,7 @@ async function runPiperTask(label, fn) {
 
 wss.on('connection', (ws, req) => {
   // принимаем подключения только со своего компьютера/страниц этого сервера
-  const origin = req.headers.origin;
-  if (!isLocalOrigin(origin)) {
-    ws.close(1008, 'forbidden origin');
-    return;
-  }
+  ws.isLocal = remote.isLoopback(req.socket.remoteAddress);
   const role = new URL(req.url, 'http://localhost').searchParams.get('role');
   if (role === 'player') {
     players.add(ws);
@@ -270,12 +351,42 @@ wss.on('connection', (ws, req) => {
 
   panels.add(ws);
   send(ws, { type: 'init', settings: settings.public(), state: app.state(), logs: app.logs, effects: EFFECTS, browserVoices,
-    media: media.list(), eventsub: eventsub.status, redirectUri: redirectUri() });
+    media: media.list(), eventsub: eventsub.status, redirectUri: redirectUri(), isLocal: ws.isLocal });
+  send(ws, remoteStatus());
   ws.on('close', () => panels.delete(ws));
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     switch (m.type) {
-      case 'update': settings.update(m.patch); break;
+      case 'update': {
+        // секреты через обычное обновление не меняются; доступ с телефона включается только паролем
+        const { remotePassword, remoteSessions, twitchAuth, ...patch } = m.patch || {};
+        if (patch.remoteAccess === true && !ws.isLocal) delete patch.remoteAccess;
+        if (patch.remoteAccess === true && !settings.get('remotePassword')?.hash) {
+          delete patch.remoteAccess;
+          send(ws, { type: 'toast', text: 'Сначала задайте пароль' });
+          send(ws, { type: 'settings', settings: settings.public() });
+        }
+        settings.update(patch);
+        break;
+      }
+      case 'setRemotePassword': {
+        if (!ws.isLocal) { send(ws, { type: 'toast', text: 'Пароль меняется только на компьютере' }); break; }
+        const problem = remote.passwordProblem(m.password);
+        if (problem) { send(ws, { type: 'toast', text: problem }); break; }
+        settings.update({ remotePassword: remote.hashPassword(m.password), remoteSessions: [] });
+        kickRemote();
+        app.log('system', 'Доступ с телефона: пароль изменён, все устройства вышли');
+        send(ws, { type: 'toast', text: 'Пароль сохранён' });
+        break;
+      }
+      case 'remoteForget': {
+        if (!ws.isLocal) break;
+        settings.update({ remoteSessions: [] });
+        kickRemote();
+        send(ws, { type: 'toast', text: 'Все устройства вышли' });
+        break;
+      }
+      case 'remoteStatus': send(ws, remoteStatus()); break;
       case 'reset': settings.reset(); break;
       case 'piperInstall': runPiperTask('установка Piper', (pr) => piper.installBinary(pr)); break;
       case 'piperDownload': {
@@ -361,6 +472,7 @@ function start() {
       server.off('error', reject);
       app.connectChat();
       startEventSub();
+      applyRemote();
       resolve({ port: PORT, panelUrl: `http://localhost:${PORT}/`, playerUrl: `http://localhost:${PORT}/player` });
     });
   });
@@ -371,6 +483,7 @@ function stop() {
   eventsub.stop();
   clearInterval(app.tickTimer);
   for (const ws of wss.clients) ws.terminate();
+  lan.close();
   return new Promise((r) => server.close(() => r()));
 }
 

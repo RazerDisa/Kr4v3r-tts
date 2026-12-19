@@ -223,3 +223,130 @@ details.howto ol { margin: 8px 0; padding-left: 20px; line-height: 1.7; }
 .alertCard.open .alertBody { display: grid; }
 input[type=file] { max-width: 100%; min-width: 0; }
 @media (max-width: 700px) { #mediaFiles, #piperFiles { flex: 1 1 100%; } }
+
+/* ---- доступ с телефона ---- */
+#remoteCard { border-color: #3a2f55; }
+.remoteGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.switch.big { font-weight: 600; font-size: 14px; }
+.addr { display: flex; gap: 12px; align-items: center; padding: 6px 0; }
+.mainAddr { background: #0e0e10; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.qr { width: 132px; height: 132px; border-radius: 8px; background: #fff; flex-shrink: 0; }
+.addrBody { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.addrLine { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.addr .url { font-size: 15px; padding: 4px 10px; user-select: all; word-break: break-all; }
+.mainAddr .url { font-size: 19px; font-weight: 600; }
+.addrOff { padding: 14px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
+.linkBtn { background: none; border: 0; color: var(--accent2); padding: 6px 0; }
+@media (max-width: 900px) { .remoteGrid { grid-template-columns: 1fr; } }
+
+/* ---- значки вкладок и мини-пульт ---- */
+nav i, nav .s { display: none; font-style: normal; }
+nav b { font-weight: inherit; }
+#miniBar { display: none; }
+
+@media (max-width: 700px) {
+  :root { --nav-h: 58px; --mb-h: 56px; }
+  body { padding-bottom: calc(var(--nav-h) + var(--mb-h) + env(safe-area-inset-bottom) + 8px); -webkit-tap-highlight-color: transparent; }
+  header { position: static; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; flex-wrap: nowrap; }
+  h1 { font-size: 16px; } .logo { width: 22px; height: 22px; }
+  .badges { flex-wrap: nowrap; min-width: 0; }
+  .badge { max-width: 30vw; }
+
+  /* меню вкладок — внизу экрана, под большим пальцем */
+  nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; width: auto; overflow: visible;
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; padding: 4px 2px env(safe-area-inset-bottom);
+    background: rgba(24, 24, 27, .97); border-top: 1px solid var(--line); backdrop-filter: blur(8px); }
+  nav button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 0 4px; border-radius: 10px; font-size: 10.5px; min-height: calc(var(--nav-h) - 8px); justify-content: center; }
+  nav button i { display: block; font-size: 20px; line-height: 1.1; }
+  nav button .l { display: none; }
+  nav button .s { display: block; }
+  nav button.active { background: rgba(145, 71, 255, .22); color: #fff; }
+
+  /* мини-пульт: что звучит + очередь + пауза + пропуск — над меню */
+  #miniBar { display: flex; position: fixed; left: 6px; right: 6px; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 4px); z-index: 19;
+    height: var(--mb-h); align-items: center; gap: 6px; padding: 6px 6px 6px 12px;
+    background: linear-gradient(135deg, #2a1d45, #22222a); border: 1px solid #4a3a6b; border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+  .mbNow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+  .mbNow .who { color: var(--accent2); font-weight: 600; }
+  .mbNow.idle { color: var(--muted); }
+  .mbBtn { width: 44px; height: 44px; flex-shrink: 0; padding: 0; border-radius: 12px; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+  #mbQueue { font-size: 14px; font-weight: 700; color: var(--accent2); }
+  #mbPause.on { background: var(--accent); border-color: var(--accent); }
+  .mbBtn:disabled { opacity: .4; }
+
+  /* крупнее под палец */
+  button { min-height: 40px; padding: 8px 14px; }
+  button.small { min-height: 34px; min-width: 34px; padding: 4px 9px; font-size: 13px; }
+  input:not([type=checkbox]):not([type=range]):not([type=file]), select { min-height: 42px; }
+  .switch span { width: 42px; height: 24px; }
+  .switch span::after { width: 20px; height: 20px; }
+  .switch input:checked + span::after { left: 20px; }
+  .switch { min-height: 34px; }
+  input[type=range] { height: 32px; }
+  .slider { margin: 2px 0; }
+  .list li { padding: 8px 2px; }
+  .list li .actions { gap: 6px; }
+  .card { padding: 12px; border-radius: 12px; }
+  h2 { font-size: 12.5px; }
+
+  /* главная: сначала «сейчас» и очередь */
+  .dash > .card:nth-child(2) { order: 1; }
+  .dash > .card:nth-child(3) { order: 2; }
+  .dash > .card:nth-child(1) { order: 3; }
+  .dash > .card:nth-child(4) { order: 4; }
+  .dash > .card:nth-child(5) { order: 5; }
+  .dash .list { max-height: none; }
+  .log { max-height: 260px; }
+
+  /* карточки настроек сворачиваются */
+  h2.collapsible { display: flex; justify-content: space-between; align-items: center; margin: 0; padding: 4px 0; cursor: pointer; }
+  h2.collapsible::after { content: '▾'; font-size: 14px; transition: transform .15s; }
+  .card.collapsed > :not(h2) { display: none !important; }
+  .card.collapsed > h2.collapsible::after { transform: rotate(-90deg); }
+  .card:not(.collapsed) > h2.collapsible { margin-bottom: 8px; }
+  #settingsForm { gap: 8px; }
+
+  /* голоса — карточками вместо широкой таблицы */
+  .tableScroll { overflow: visible; margin: 0; padding: 0; }
+  .voices, .voices tbody { display: block; min-width: 0; }
+  .voices thead { display: none; }
+  .voices tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; padding: 10px; margin-bottom: 8px; background: #0e0e10; border: 1px solid var(--line); border-radius: 10px; }
+  .voices td { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; min-width: 0; }
+  .voices td::before { content: attr(data-label); color: var(--muted); font-size: 11px; }
+  .voices td:first-child { flex-direction: row; align-items: center; gap: 8px; }
+  .voices td:last-child { flex-direction: row; justify-content: flex-end; align-items: end; gap: 6px; }
+  .voices td:last-child::before { display: none; }
+  .voices input[type=number] { width: 100%; }
+
+  #toast { left: 10px; right: 10px; top: calc(10px + env(safe-area-inset-top)); bottom: auto; text-align: center; }
+  .qr { width: 110px; height: 110px; }
+  .mainAddr { flex-direction: column; align-items: flex-start; }
+  .mainAddr .url { font-size: 16px; }
+}
+
+.vOpen { display: none; }
+@media (max-width: 700px) {
+  #testH2 { cursor: pointer; display: flex; justify-content: space-between; }
+  #testH2::after { content: '▾'; }
+  #testH2.shut::after { transform: rotate(-90deg); }
+  #testH2.shut + .test { display: none; }
+  /* голос — одной строкой, ⚙ раскрывает настройки */
+  .vOpen { display: inline-flex; }
+  .voices tr { grid-template-columns: auto 1fr auto; align-items: center; padding: 6px 8px; }
+  .voices tr > td { display: none; }
+  .voices tr > td:nth-child(1), .voices tr > td:nth-child(2), .voices tr > td:last-child { display: flex; }
+  .voices tr > td:nth-child(1)::before, .voices tr > td:nth-child(2)::before { display: none; }
+  .voices tr.open { grid-template-columns: 1fr 1fr; border-color: #4a3a6b; }
+  .voices tr.open > td { display: flex; }
+  .voices tr.open > td:nth-child(2)::before { display: block; }
+  .voices tr.open > td:last-child { grid-column: 1 / -1; }
+  .voices tr > td:last-child { align-items: center; }
+  .voices tr > td:last-child br { display: none; }
+}
+@media (max-width: 700px) {
+  /* переключатель — в одной строке с подписью */
+  .field:has(> .switch), #settingsForm .field:has(> .switch) { grid-template-columns: 1fr auto; align-items: center; }
+  .field:has(> .switch) .desc { grid-column: 1 / -1; }
+  .field:has(> .switch) .switch { margin: 0; }
+  .card.collapsed { padding-top: 8px; padding-bottom: 8px; }
+}

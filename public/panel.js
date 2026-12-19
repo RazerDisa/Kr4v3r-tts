@@ -89,7 +89,7 @@
         buildSettings(); renderAll(); renderLog(); voicesDraft = null; renderVoices();
         send({ type: 'piperStatus' });
       } else if (m.type === 'settings') {
-        S = m.settings; syncControls(); renderVoiceSelects(); renderUserVoices(); renderHelp(); renderPiper();
+        S = m.settings; syncControls(); renderMiniBar(); renderVoiceSelects(); renderUserVoices(); renderHelp(); renderPiper();
         if (!voicesDraft) renderVoices();
       } else if (m.type === 'state') { state = m.state; renderState(); }
       else if (m.type === 'log') { logs.push(m.entry); if (logs.length > 200) logs.shift(); appendLog(m.entry); }
@@ -97,6 +97,7 @@
       else if (m.type === 'browserVoices') setBrowserVoices(m.voices);
       else if (m.type === 'piper') { piperState = m; renderPiper(); }
       if (window.KRAlerts) window.KRAlerts.onMessage(m, S);
+      (window.KRHooks || []).forEach((f) => f(m, S));
     };
     ws.onclose = () => {
       $('#chatBadge').className = 'badge bad'; $('#chatBadge').textContent = 'Сервер недоступен';
@@ -115,7 +116,47 @@
   $$('nav button').forEach((b) => b.addEventListener('click', () => {
     $$('nav button').forEach((x) => x.classList.toggle('active', x === b));
     $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
+    try { localStorage.setItem('kr-tab', b.dataset.tab); } catch (_) {}
+    if (isPhone()) window.scrollTo(0, 0);
   }));
+  const isPhone = () => window.matchMedia('(max-width: 700px)').matches;
+  // открываем вкладку, на которой остановились (удобно на телефоне)
+  try {
+    const last = localStorage.getItem('kr-tab');
+    const btn = last && $$('nav button').find((b) => b.dataset.tab === last);
+    if (btn && last !== 'main') btn.click();
+  } catch (_) {}
+
+  // ---------------- Мини-пульт (телефон) ----------------
+  $('#mbSkip').onclick = () => send({ type: 'skip' });
+  $('#mbPause').onclick = () => update({ paused: !S.paused });
+  $('#mbQueue').onclick = () => { $$('nav button').find((b) => b.dataset.tab === 'main').click(); setTimeout(() => $('#queue').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); };
+  function renderMiniBar() {
+    const c = state.current;
+    $('#mbNow .who').textContent = c ? c.displayName + ': ' : '';
+    $('#mbNow .txt').textContent = c ? c.text : S.paused ? 'Пауза' : !state.players ? 'Плеер не подключён' : 'Тишина';
+    $('#mbNow').classList.toggle('idle', !c);
+    $('#mbPause').textContent = S.paused ? '▶' : '⏸';
+    $('#mbPause').classList.toggle('on', !!S.paused);
+    $('#mbPause').title = S.paused ? 'Продолжить' : 'Пауза';
+    const n = (state.queue && state.queue.length) || 0;
+    $('#mbQueue').textContent = n;
+    $('#mbQueue').title = 'В очереди: ' + n;
+    $('#mbSkip').disabled = !c;
+  }
+
+  $('#testH2').addEventListener('click', () => { if (isPhone()) $('#testH2').classList.toggle('shut'); });
+  if (isPhone()) $('#testH2').classList.add('shut');
+
+  // карточки настроек на телефоне сворачиваются по заголовку
+  function makeCollapsible(root) {
+    $$('.card > h2', root).forEach((h2) => {
+      if (h2._coll) return; h2._coll = true;
+      h2.classList.add('collapsible');
+      h2.addEventListener('click', () => { if (isPhone()) h2.parentElement.classList.toggle('collapsed'); });
+      if (isPhone()) h2.parentElement.classList.add('collapsed');
+    });
+  }
 
   // ---------------- Пульт ----------------
   $$('#tab-main [data-key]').forEach((el) => {
@@ -218,6 +259,7 @@
     }
     renderVoiceSelects();
     syncControls();
+    makeCollapsible(form);
   }
 
   function renderVoiceSelects() {
@@ -244,6 +286,7 @@
   const time = (t) => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   function renderState() {
+    renderMiniBar();
     const c = state.chat || {};
     const cb = $('#chatBadge');
     cb.className = 'badge ' + ({ connected: 'ok', connecting: 'mid', reconnecting: 'mid' }[c.status] || 'bad');
@@ -256,7 +299,7 @@
     cur.innerHTML = '';
     if (state.current) {
       cur.classList.remove('empty');
-      cur.append(h('span', { class: 'who' }, state.current.displayName), srcTag(state.current.source), h('span', { class: 'tag' }, state.current.voiceId), h('div', {}, state.current.text));
+      cur.append(...[h('span', { class: 'who' }, state.current.displayName), srcTag(state.current.source), h('span', { class: 'tag' }, state.current.voiceId), h('div', {}, state.current.text)].filter(Boolean));
     } else {
       cur.classList.add('empty');
       cur.textContent = S.paused ? 'Пауза' : state.players ? 'Тишина' : 'Плеер не подключён — очередь ждёт';
@@ -324,10 +367,17 @@
         h('td', {},
           h('button', { class: 'small', title: 'Прослушать (сначала сохраните изменения)', onclick: () => preview(v.id, `Привет! Я голос ${v.id}. And I can speak English too!`) }, '🎧'),
           ' ',
-          h('button', { class: 'small danger', title: 'Удалить', onclick: () => { ensureDraft(); voicesDraft.splice(i, 1); renderVoices(); } }, '✕'))));
+          h('button', { class: 'small danger', title: 'Удалить', onclick: () => { ensureDraft(); voicesDraft.splice(i, 1); renderVoices(); } }, '✕'),
+          ' ',
+          h('button', { class: 'small vOpen', title: 'Настроить', onclick: (e) => { const tr = e.currentTarget.closest('tr'); tr.classList.toggle('open'); openVoices[tr.classList.contains('open') ? 'add' : 'delete'](i); } }, '⚙'))));
+      if (openVoices.has(i)) body.lastChild.classList.add('open');
     });
     $('#voicesStatus').textContent = voicesDraft ? 'Есть несохранённые изменения' : '';
+    // подписи колонок — для вида «карточками» на телефоне
+    const heads = $$('.voices thead th').map((th) => th.textContent);
+    $$('#voicesBody tr').forEach((tr) => [...tr.children].forEach((td, i) => td.setAttribute('data-label', heads[i] || '')));
   }
+  const openVoices = new Set();
   function ensureDraft() { if (!voicesDraft) voicesDraft = JSON.parse(JSON.stringify(S.voices)); $('#voicesStatus').textContent = 'Есть несохранённые изменения'; }
   $('#addVoiceBtn').onclick = () => { ensureDraft(); voicesDraft.push({ id: 'новый', aliases: [], engine: 'edge', voice: 'ru-RU-DmitryNeural', voiceEn: '', rate: 0, pitch: 0, effect: 'none', enabled: true }); renderVoices(); };
   $('#addDefaultsBtn').onclick = () => {

@@ -83,6 +83,11 @@ module.exports = {
   twitchClientId: '',         // Client ID приложения с dev.twitch.tv
   twitchAuth: {},             // токен и данные входа (секрет — в панель не отдаётся)
 
+  // --- Доступ к панели с телефона по локальной сети ---
+  remoteAccess: false,        // открыть панель для других устройств в сети (только с паролем)
+  remotePassword: {},         // { salt, hash } — сам пароль не хранится
+  remoteSessions: [],         // вошедшие устройства: хэш токена и срок
+
   // --- Фильтры ---
   removeLinks: true,
   linkReplacement: 'ссылка',

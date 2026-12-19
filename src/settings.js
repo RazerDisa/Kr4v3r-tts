@@ -33,9 +33,17 @@ function sanitize(key, value) {
     if (!Array.isArray(value)) return undefined;
     if (key === 'voices') return value.map(sanitizeVoice).filter(Boolean);
     if (key === 'rewards') return value.map(sanitizeReward).filter(Boolean).slice(0, 100);
+    if (key === 'remoteSessions') {
+      return value.filter((x) => x && /^[0-9a-f]{64}$/.test(x.h) && Number.isFinite(x.exp))
+        .map((x) => ({ h: x.h, exp: x.exp, created: Number(x.created) || 0, device: str(x.device, 80) })).slice(-20);
+    }
     return value.map((v) => String(v).trim().toLowerCase()).filter(Boolean);
   }
   if (key === 'alerts') return sanitizeAlerts(value);
+  if (key === 'remotePassword') {
+    if (value && typeof value === 'object' && Object.keys(value).length === 0) return {};
+    return value && /^[0-9a-f]{32}$/.test(value.salt) && /^[0-9a-f]{64}$/.test(value.hash) ? { salt: value.salt, hash: value.hash } : undefined;
+  }
   if (key === 'twitchAuth') return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
   if (typeof def === 'object') return value && typeof value === 'object' ? value : undefined;
   return undefined;
@@ -189,11 +197,13 @@ class Settings {
 
   /** Настройки без секретов — для отправки в браузер */
   public() {
-    const { botToken, twitchAuth, ...rest } = this.data;
+    const { botToken, twitchAuth, remotePassword, remoteSessions, ...rest } = this.data;
     const auth = twitchAuth || {};
     return {
       ...rest,
       botTokenSet: Boolean(botToken),
+      remotePasswordSet: Boolean(remotePassword && remotePassword.hash),
+      remoteDevices: (remoteSessions || []).filter((x) => x.exp > Date.now()).length,
       twitch: { loggedIn: Boolean(auth.token), login: auth.login || '', scopes: auth.scopes || [], expiresAt: auth.expiresAt || 0 },
     };
   }
@@ -203,6 +213,7 @@ class Settings {
       channel: this.data.channel, botUsername: this.data.botUsername, botToken: this.data.botToken,
       userVoices: this.data.userVoices, lockedUsers: this.data.lockedUsers,
       twitchClientId: this.data.twitchClientId, twitchAuth: this.data.twitchAuth, rewards: this.data.rewards,
+      remoteAccess: this.data.remoteAccess, remotePassword: this.data.remotePassword, remoteSessions: this.data.remoteSessions,
     };
     this.data = { ...clone(defaults), ...keep };
     this.save();
