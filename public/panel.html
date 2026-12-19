@@ -27,11 +27,11 @@
 <main>
   <!-- ======== Управление ======== -->
   <section id="tab-main" class="tab active">
-    <div class="grid">
+    <div class="dash">
       <div class="card">
         <h2>Пульт</h2>
         <div class="row toggles">
-          <label class="switch"><input type="checkbox" data-key="enabled"><span></span> Приём сообщений</label>
+          <label class="switch"><input type="checkbox" data-key="enabled"><span></span> Приём</label>
           <label class="switch"><input type="checkbox" data-key="paused"><span></span> Пауза</label>
         </div>
         <div class="slider">
@@ -48,7 +48,7 @@
         </div>
         <div class="row">
           <button id="skipBtn" class="warn">⏭ Пропустить</button>
-          <button id="clearBtn" class="danger">🗑 Очистить очередь</button>
+          <button id="clearBtn" class="danger">🗑 Очистить</button>
         </div>
       </div>
 
@@ -60,33 +60,33 @@
           <input id="testText" placeholder="Текст для проверки" value="Привет, чат! Это проверка озвучки. Let's go, GG!">
           <select id="testVoice"></select>
           <select id="testEffect" title="Эффект"></select>
-          <button id="testBtn">▶ В очередь</button>
-          <button id="previewBtn" title="Прослушать только в этой вкладке, не на стриме">🎧</button>
+          <button id="testBtn" title="Прозвучит на стриме через плеер">▶ В очередь</button>
+          <button id="previewBtn" title="Послушать только у себя, не на стриме">🎧</button>
         </div>
-        <p class="hint">«В очередь» — прозвучит на стриме через плеер. 🎧 — послушать только у себя.</p>
       </div>
-    </div>
 
-    <div class="grid">
       <div class="card">
         <h2>Очередь <span id="queueCount" class="count"></span></h2>
         <ul id="queue" class="list"></ul>
       </div>
+
       <div class="card">
         <h2>История</h2>
         <ul id="history" class="list"></ul>
       </div>
-    </div>
 
-    <div class="card">
-      <h2>Журнал событий</h2>
-      <div class="row filters">
-        <label><input type="checkbox" class="logFilter" value="accept" checked> принято</label>
-        <label><input type="checkbox" class="logFilter" value="reject" checked> отклонено</label>
-        <label><input type="checkbox" class="logFilter" value="system" checked> система</label>
-        <label><input type="checkbox" class="logFilter" value="error" checked> ошибки</label>
+      <div class="card wide">
+        <div class="cardHead">
+          <h2>Журнал событий</h2>
+          <div class="filters">
+            <label><input type="checkbox" class="logFilter" value="accept" checked> принято</label>
+            <label><input type="checkbox" class="logFilter" value="reject" checked> отклонено</label>
+            <label><input type="checkbox" class="logFilter" value="system" checked> система</label>
+            <label><input type="checkbox" class="logFilter" value="error" checked> ошибки</label>
+          </div>
+        </div>
+        <ul id="log" class="log"></ul>
       </div>
-      <ul id="log" class="log"></ul>
     </div>
   </section>
 
@@ -102,11 +102,8 @@
       <div class="card" id="twitchCard">
         <h2>Аккаунт Twitch</h2>
         <div id="twitchStatus" class="twitchStatus"></div>
-        <div class="field">
-          <label for="twitchClientId">Client ID приложения</label>
-          <input id="twitchClientId" placeholder="например: abcd1234efgh5678…" autocomplete="off" spellcheck="false">
-        </div>
         <div class="row">
+          <input id="twitchClientId" class="grow" placeholder="Client ID приложения" title="Client ID приложения" autocomplete="off" spellcheck="false">
           <button id="twitchLoginBtn" class="primary">Войти через Twitch</button>
           <button id="twitchLogoutBtn" class="danger hidden">Выйти</button>
           <button id="eventsubRestartBtn" class="hidden">Переподключить</button>
@@ -126,30 +123,27 @@
 
       <div class="card" id="streamCard">
         <h2>Трансляция</h2>
-        <div class="field">
-          <label for="streamTitle">Название <span id="titleCount" class="count"></span></label>
-          <input id="streamTitle" maxlength="140" placeholder="Название стрима">
+        <div class="titleWrap">
+          <input id="streamTitle" maxlength="140" placeholder="Название стрима" title="Название стрима">
+          <span id="titleCount" class="count"></span>
         </div>
-        <div class="field">
-          <label for="categorySearch">Категория</label>
-          <div class="categoryPick">
-            <div id="categoryCurrent" class="category"></div>
-            <input id="categorySearch" placeholder="Найти категорию: Just Chatting, Dota 2…" autocomplete="off">
-            <ul id="categoryResults" class="categoryResults hidden"></ul>
-          </div>
+        <div class="categoryPick">
+          <div id="categoryCurrent" class="category"></div>
+          <input id="categorySearch" placeholder="Сменить категорию: поиск…" autocomplete="off">
+          <ul id="categoryResults" class="categoryResults hidden"></ul>
         </div>
         <div class="row">
           <button id="streamSaveBtn" class="primary">Сохранить на Twitch</button>
-          <button id="streamLoadBtn">Обновить</button>
+          <button id="streamLoadBtn" title="Загрузить текущие с Twitch">↻</button>
           <span id="streamStatus" class="hint"></span>
         </div>
       </div>
     </div>
 
     <div class="card">
-      <h2>Общие настройки уведомлений</h2>
+      <h2>Общие настройки</h2>
       <div class="grid4">
-        <div class="field"><label for="alertVoice">Голос объявлений</label><select id="alertVoice" class="voiceSelect" data-key="alertVoice" data-with-default="1"></select></div>
+        <div class="field"><label for="alertVoice">Голос</label><select id="alertVoice" class="voiceSelect" data-key="alertVoice" data-with-default="1"></select></div>
         <div class="field"><label for="alertPosition">Где показывать</label>
           <select id="alertPosition" data-key="alertPosition"><option value="top">сверху</option><option value="center">по центру</option><option value="bottom">снизу</option></select></div>
         <div class="field"><label for="alertSpeakMode">Когда читать текст</label>
@@ -165,11 +159,10 @@
 
     <div class="card" id="mediaCard">
       <h2>Медиатека <span id="mediaCount" class="count"></span></h2>
-      <p class="hint">Видео (mp4, webm — со звуком), картинки и GIF, звуки (mp3, wav, ogg). До 300 МБ. Файлы хранятся у вас на компьютере.
-        Для прозрачного фона используйте webm с альфа-каналом или GIF/PNG.</p>
+      <p class="hint">Видео (mp4, webm — со звуком), картинки и GIF, звуки (mp3, wav, ogg), до 300 МБ. Прозрачный фон — webm с альфа-каналом, GIF или PNG.</p>
       <div class="row">
         <input type="file" id="mediaFiles" multiple accept=".mp4,.webm,.mov,.gif,.png,.jpg,.jpeg,.webp,.apng,.mp3,.wav,.ogg,.m4a,.opus">
-        <button id="mediaUploadBtn">Загрузить</button>
+        <button id="mediaUploadBtn" class="primary">Загрузить</button>
         <div id="mediaProgress" class="progress hidden"><div></div><span></span></div>
       </div>
       <ul id="mediaList" class="mediaList"></ul>
@@ -180,9 +173,8 @@
   <section id="tab-rewards" class="tab">
     <div class="card">
       <h2>Награды за баллы канала</h2>
-      <p class="hint">Зритель активирует награду («Пат-пат», «Выпить водички»…) — на стриме показывается видео/картинка с текстом и звучит озвучка.
-        С входом через Twitch срабатывают <b>все</b> награды; без входа — только те, что требуют ввести текст (через чат).
-        Награда за баллы, которая просто озвучивает текст зрителя, настраивается во вкладке «Настройки».</p>
+      <p class="hint">Награда («Пат-пат», «Выпить водички»…) показывает на стриме видео или картинку с текстом и озвучкой.
+        С входом через Twitch работают <b>все</b> награды, без входа — только с вводом текста.</p>
       <div class="row">
         <button id="rewardsLoadBtn" class="primary">Загрузить награды с Twitch</button>
         <button id="rewardAddBtn">+ Добавить вручную</button>
@@ -207,10 +199,10 @@
         <b>Русский и английский:</b> английские слова в сообщении читает «голос для английского». Если поле пустое, он подбирается сам:
         мультиязычные голоса читают оба языка, остальным достаётся английский напарник того же пола (Дмитрий → Guy, Светлана → Jenny).
       </p>
-      <table class="voices">
+      <div class="tableScroll"><table class="voices">
         <thead><tr><th>Вкл</th><th>Имя</th><th>Синонимы (через запятую)</th><th>Движок</th><th>Голос</th><th>Голос для английского</th><th>Скорость %</th><th>Высота Гц</th><th>Эффект</th><th></th></tr></thead>
         <tbody id="voicesBody"></tbody>
-      </table>
+      </table></div>
       <datalist id="edgeVoices"></datalist>
       <datalist id="browserVoices"></datalist>
       <datalist id="piperVoices"></datalist>

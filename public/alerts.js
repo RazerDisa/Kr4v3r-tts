@@ -151,34 +151,45 @@
     return h('span', {}, input, h('button', { class: 'small', title: 'Загрузить файл с компьютера', onclick: () => input.click() }, '⤒'));
   }
 
-  // одна карточка-редактор: событие или награда
+  // одна карточка-редактор: событие или награда.
+  // Свёрнута в строку (вкл/выкл, название, выбранные файлы, «Проверить»), по нажатию раскрывается.
+  const openCards = new Set();
   function editor({ key, title, icon, conf, vars, note, onChange, onTest, extra, head, onDelete }) {
     const set = (patch) => onChange({ ...conf, ...patch });
-    const field = (label, input, desc) => h('div', { class: 'field' }, h('label', {}, label), input, desc ? h('div', { class: 'desc' }, desc) : null);
+    const field = (label, input, desc, cls) => h('div', { class: 'field' + (cls ? ' ' + cls : '') }, h('label', {}, label), input, desc ? h('div', { class: 'desc' }, desc) : null);
     const vol = h('b', {}, conf.volume + '%');
-    const card = h('div', { class: 'card alertCard' + (conf.enabled ? '' : ' off'), 'data-key': key },
+    const open = openCards.has(key);
+    const short = (n) => n.replace(/^[0-9a-f]{6}-/, '');
+    const summary = h('div', { class: 'summary' },
+      conf.media ? h('span', { class: 'pill', title: conf.media }, (mediaList.find((f) => f.name === conf.media)?.kind === 'image' ? '🖼 ' : '🎬 ') + short(conf.media)) : null,
+      conf.sound ? h('span', { class: 'pill', title: conf.sound }, '🔊 ' + short(conf.sound)) : null,
+      !conf.media && !conf.sound ? h('span', { class: 'pill dim' }, 'только текст') : null,
+      conf.speak ? h('span', { class: 'pill dim', title: 'Текст озвучивается' }, 'озвучка') : null);
+    const toggle = () => { if (openCards.has(key)) openCards.delete(key); else openCards.add(key); card.classList.toggle('open'); };
+    const card = h('div', { class: 'card alertCard' + (conf.enabled ? '' : ' off') + (open ? ' open' : ''), 'data-key': key },
       h('div', { class: 'alertHead' },
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: conf.enabled, onchange: (e) => set({ enabled: e.target.checked }) }), h('span')),
-        h('h2', {}, icon + ' ' + title), head || null,
-        h('span', { class: 'grow' }),
-        h('button', { class: 'small', title: 'Показать на стриме', onclick: onTest }, '▶ Проверить'),
-        onDelete ? h('button', { class: 'small danger', title: 'Удалить', onclick: onDelete }, '✕') : null),
-      note ? h('div', { class: 'hint' }, note) : null,
-      field('Текст', h('textarea', { rows: 2, onchange: (e) => set({ text: e.target.value }) }, conf.text), 'Переменные: ' + vars),
-      h('div', { class: 'row' },
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: conf.speak, onchange: (e) => set({ speak: e.target.checked }) }), h('span'), ' Озвучивать текст'),
-        ...(extra?.switches || [])),
-      h('div', { class: 'grid2' },
-        field('Видео или картинка', h('div', { class: 'pick' }, mediaSelect(conf.media, ['video', 'image', 'audio'], (v) => set({ media: v }), '— без картинки —'),
-          uploadButton((n) => set({ media: n }), 'video/*,image/*,audio/*,.mov,.apng,.opus'))),
-        field('Звук', h('div', { class: 'pick' }, mediaSelect(conf.sound, ['audio'], (v) => set({ sound: v }), '— без звука —'),
-          uploadButton((n) => set({ sound: n }), 'audio/*,.opus')))),
-      h('div', { class: 'grid2' },
-        field(['Громкость видео/звука ', vol], h('input', { type: 'range', min: 0, max: 100, value: conf.volume,
-          oninput: (e) => { vol.textContent = e.target.value + '%'; }, onchange: (e) => set({ volume: Number(e.target.value) }) })),
-        field('Показывать, с', h('input', { type: 'number', min: 1, max: 60, value: conf.duration, onchange: (e) => set({ duration: Number(e.target.value) }) }),
-          'Видео показывается до конца, картинка — не меньше этого времени.')),
-      ...(extra?.fields || []));
+        h('label', { class: 'switch', title: conf.enabled ? 'Включено' : 'Выключено' }, h('input', { type: 'checkbox', checked: conf.enabled, onchange: (e) => set({ enabled: e.target.checked }) }), h('span')),
+        h('button', { class: 'titleBtn', title: 'Настроить', onclick: toggle }, h('span', { class: 'ico' }, icon), h('span', { class: 'ttl' }, title), summary),
+        head || null,
+        h('button', { class: 'small', title: 'Показать на стриме', onclick: onTest }, '▶', h('span', { class: 'lbl' }, ' Проверить')),
+        onDelete ? h('button', { class: 'small danger', title: 'Удалить', onclick: onDelete }, '✕') : null,
+        h('button', { class: 'small chev', title: 'Настроить', onclick: toggle }, '▾')),
+      h('div', { class: 'alertBody' },
+        note ? h('div', { class: 'hint' }, note) : null,
+        field('Текст', h('textarea', { rows: 2, onchange: (e) => set({ text: e.target.value }) }, conf.text), 'Переменные: ' + vars),
+        h('div', { class: 'grid2' },
+          field('Видео или картинка', h('div', { class: 'pick' }, mediaSelect(conf.media, ['video', 'image', 'audio'], (v) => set({ media: v }), '— без картинки —'),
+            uploadButton((n) => set({ media: n }), 'video/*,image/*,audio/*,.mov,.apng,.opus'))),
+          field('Звук', h('div', { class: 'pick' }, mediaSelect(conf.sound, ['audio'], (v) => set({ sound: v }), '— без звука —'),
+            uploadButton((n) => set({ sound: n }), 'audio/*,.opus')))),
+        h('div', { class: 'grid2' },
+          field(['Громкость ', vol], h('input', { type: 'range', min: 0, max: 100, value: conf.volume,
+            oninput: (e) => { vol.textContent = e.target.value + '%'; }, onchange: (e) => set({ volume: Number(e.target.value) }) })),
+          field('Показ, с', h('input', { type: 'number', min: 1, max: 60, value: conf.duration, title: 'Видео показывается до конца, картинка — не меньше этого времени', onchange: (e) => set({ duration: Number(e.target.value) }) }))),
+        h('div', { class: 'row tight' },
+          h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: conf.speak, onchange: (e) => set({ speak: e.target.checked }) }), h('span'), ' Озвучивать текст'),
+          ...(extra?.switches || [])),
+        ...(extra?.fields || [])));
     return card;
   }
 
@@ -196,8 +207,8 @@
       if (ev.kind === 'raid') {
         const s = save('raid');
         extra.fields.push(h('div', { class: 'grid2' },
-          h('div', { class: 'field' }, h('label', {}, 'Объявлять от N зрителей'), h('input', { type: 'number', min: 0, value: conf.minViewers, onchange: (e) => s({ ...conf, minViewers: Number(e.target.value) }) })),
-          h('div', { class: 'field' }, h('label', {}, 'Большой рейд от N зрителей'), h('input', { type: 'number', min: 0, value: conf.bigViewers, onchange: (e) => s({ ...conf, bigViewers: Number(e.target.value) }) }), h('div', { class: 'desc' }, '0 — выключено. Для большого рейда — свои видео и звук:'))),
+          h('div', { class: 'field' }, h('label', {}, 'Объявлять от, зрителей'), h('input', { type: 'number', min: 0, value: conf.minViewers, onchange: (e) => s({ ...conf, minViewers: Number(e.target.value) }) })),
+          h('div', { class: 'field' }, h('label', {}, 'Большой рейд от (0 — нет)'), h('input', { type: 'number', min: 0, value: conf.bigViewers, onchange: (e) => s({ ...conf, bigViewers: Number(e.target.value) }) }))),
           h('div', { class: 'grid2' },
             h('div', { class: 'field' }, h('label', {}, 'Видео большого рейда'), h('div', { class: 'pick' }, mediaSelect(conf.bigMedia, ['video', 'image', 'audio'], (v) => s({ ...conf, bigMedia: v }), '— как у обычного —'), uploadButton((n) => s({ ...conf, bigMedia: n }), 'video/*,image/*,audio/*'))),
             h('div', { class: 'field' }, h('label', {}, 'Звук большого рейда'), h('div', { class: 'pick' }, mediaSelect(conf.bigSound, ['audio'], (v) => s({ ...conf, bigSound: v }), '— как у обычного —'), uploadButton((n) => s({ ...conf, bigSound: n }), 'audio/*')))));
