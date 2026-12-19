@@ -12,7 +12,8 @@
   });
 
   $('#remoteToggle').addEventListener('change', (e) => {
-    if (e.target.checked && !getS().remotePasswordSet) { e.target.checked = false; toast('Сначала задайте пароль'); $('#remotePw').focus(); return; }
+    if (e.target.checked && !getS().remotePasswordSet
+      && !confirm('Включить без пароля? Панелью сможет управлять любой, кто подключён к вашей сети Wi‑Fi.\n\nПароль можно задать в любой момент — поле ниже.')) { e.target.checked = false; return; }
     if (!e.target.checked && !isLocal && !confirm('Выключить доступ? Этот телефон сразу отключится.')) { e.target.checked = true; return; }
     update({ remoteAccess: e.target.checked });
   });
@@ -53,18 +54,22 @@
     $('#remoteToggle').disabled = !isLocal && !S.remoteAccess;
     const badge = $('#remoteBadge');
     badge.className = 'badge ' + (S.remoteAccess ? 'ok' : '');
-    badge.textContent = S.remoteAccess ? 'включён' : 'выключен';
+    badge.className = 'badge ' + (S.remoteAccess ? (S.remotePasswordSet ? 'ok' : 'mid') : '');
+    badge.textContent = S.remoteAccess ? (S.remotePasswordSet ? 'включён, с паролем' : 'включён, без пароля') : 'выключен';
     $('#remotePwRow').classList.toggle('hidden', !isLocal);
-    $('#remotePwState').textContent = !isLocal ? 'Вы открыли панель с другого устройства. Пароль меняется только на компьютере.'
-      : S.remotePasswordSet ? '✓ Пароль задан. Новый пароль заменит старый.' : 'Пароль ещё не задан.';
+    const pwState = $('#remotePwState'); pwState.innerHTML = '';
+    pwState.classList.toggle('warnText', !S.remotePasswordSet && S.remoteAccess);
+    if (!isLocal) pwState.append(S.remotePasswordSet ? 'Вы открыли панель с другого устройства. Пароль меняется только на компьютере.' : 'Панель открыта без пароля. Пароль задаётся на компьютере.');
+    else if (S.remotePasswordSet) pwState.append('✓ Пароль задан — телефон спросит его один раз. ', h('button', { class: 'linkBtn', onclick: () => confirm('Убрать пароль? Панелью сможет управлять любой в вашей сети Wi‑Fi.') && send({ type: 'clearRemotePassword' }) }, 'Убрать пароль'));
+    else pwState.append(S.remoteAccess ? '⚠ Без пароля: панелью может управлять любой в вашей сети Wi‑Fi. Пароль — по желанию.' : 'Пароль — по желанию. С ним телефон один раз попросит войти.');
     const dev = $('#remoteDevices'); dev.innerHTML = '';
     if (S.remoteDevices) dev.append(h('span', { class: 'hint' }, `Устройств со входом: ${S.remoteDevices}`));
     if (isLocal && S.remoteDevices) dev.append(h('button', { class: 'small', onclick: () => confirm('Выйти на всех телефонах и планшетах?') && send({ type: 'remoteForget' }) }, 'Выйти на всех устройствах'));
-    if (!isLocal) dev.append(h('button', { class: 'small danger', onclick: async () => { await fetch('/api/remote/logout', { method: 'POST' }); location.replace('/login'); } }, 'Выйти на этом устройстве'));
+    if (!isLocal && S.remotePasswordSet) dev.append(h('button', { class: 'small danger', onclick: async () => { await fetch('/api/remote/logout', { method: 'POST' }); location.replace('/login'); } }, 'Выйти на этом устройстве'));
 
     const box = $('#remoteAddr'); box.innerHTML = '';
     if (!S.remoteAccess) {
-      box.append(h('div', { class: 'addrOff hint' }, S.remotePasswordSet ? 'Включите доступ — здесь появится адрес компьютера и QR-код для телефона.' : '1. Задайте пароль. 2. Включите доступ. 3. Откройте адрес на телефоне.'));
+      box.append(h('div', { class: 'addrOff hint' }, 'Включите доступ — здесь появится адрес компьютера и QR-код для телефона.'));
       return;
     }
     const list = st.addresses || [];

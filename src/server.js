@@ -38,7 +38,8 @@ async function handle(req, res) {
   // ---- Вход с телефона/планшета ----
   if (!local) {
     if (!settings.get('remoteAccess')) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Доступ с других устройств выключен в Kr4v3r TTS'); }
-    if (p === '/login') return serveStatic(res, 'login.html');
+    const needPw = passwordOn();
+    if (p === '/login') { if (!needPw) { res.writeHead(302, { Location: '/' }); return res.end(); } return serveStatic(res, 'login.html'); }
     if (p === '/icon.png' || p === '/manifest.json') return serveStatic(res, p.slice(1));
     if (p === '/api/remote/login' && req.method === 'POST') {
       if (!sameOrigin(req)) return sendJson(res, 403, { error: 'запрещено' });
@@ -58,7 +59,7 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': remote.sessionCookie(token) });
       return res.end('{"ok":true}');
     }
-    if (!remote.hasSession(settings, req)) {
+    if (needPw && !remote.hasSession(settings, req)) {
       if (p.startsWith('/api/') || p.startsWith('/audio/') || p.startsWith('/media/')) return sendJson(res, 401, { error: 'нужно войти' });
       res.writeHead(302, { Location: '/login' });
       return res.end();
@@ -189,6 +190,9 @@ async function handle(req, res) {
 }
 const server = http.createServer(handle);
 
+// пароль для телефона необязателен: без него панель открыта всем в локальной сети
+const passwordOn = () => Boolean(settings.get('remotePassword')?.hash);
+
 function deviceName(req) {
   const ua = String(req.headers['user-agent'] || '');
   const m = ua.match(/iPhone|iPad|Android[^;)]*|Windows|Macintosh|Linux/);
@@ -261,7 +265,7 @@ function onUpgrade(req, socket, head) {
   const local = remote.isLocalReq(req);
   const ok = url.pathname === '/ws' && (local
     ? isLocalOrigin(req.headers.origin)
-    : settings.get('remoteAccess') && remote.hasSession(settings, req) && sameOrigin(req));
+    : settings.get('remoteAccess') && (!passwordOn() || remote.hasSession(settings, req)) && sameOrigin(req));
   if (!ok) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 }
@@ -361,11 +365,6 @@ wss.on('connection', (ws, req) => {
         // секреты через обычное обновление не меняются; доступ с телефона включается только паролем
         const { remotePassword, remoteSessions, twitchAuth, ...patch } = m.patch || {};
         if (patch.remoteAccess === true && !ws.isLocal) delete patch.remoteAccess;
-        if (patch.remoteAccess === true && !settings.get('remotePassword')?.hash) {
-          delete patch.remoteAccess;
-          send(ws, { type: 'toast', text: 'Сначала задайте пароль' });
-          send(ws, { type: 'settings', settings: settings.public() });
-        }
         settings.update(patch);
         break;
       }
@@ -377,6 +376,13 @@ wss.on('connection', (ws, req) => {
         kickRemote();
         app.log('system', 'Доступ с телефона: пароль изменён, все устройства вышли');
         send(ws, { type: 'toast', text: 'Пароль сохранён' });
+        break;
+      }
+      case 'clearRemotePassword': {
+        if (!ws.isLocal) { send(ws, { type: 'toast', text: 'Пароль меняется только на компьютере' }); break; }
+        settings.update({ remotePassword: {}, remoteSessions: [] });
+        app.log('system', 'Доступ с телефона: пароль убран — панель открыта всем в локальной сети');
+        send(ws, { type: 'toast', text: 'Пароль убран' });
         break;
       }
       case 'remoteForget': {

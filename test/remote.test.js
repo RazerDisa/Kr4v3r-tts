@@ -44,11 +44,20 @@ test('пароль: хранится только хэш, проверка и о
   assert.strictEqual(remote.passwordProblem('123456'), null);
 });
 
-test('без пароля доступ не включается, по сети ничего не слушается', { skip: !lanIp && 'нет сетевого адреса' }, async () => {
+test('доступ без пароля (по желанию): панель открыта в сети, выключение закрывает', { skip: !lanIp && 'нет сетевого адреса' }, async () => {
+  assert.strictEqual(await lanUp(), false); // по умолчанию выключено
   localPanel.send(JSON.stringify({ type: 'update', patch: { remoteAccess: true } }));
-  await waitFor(() => msgs.find((m) => m.type === 'toast' && /пароль/.test(m.text)));
-  assert.strictEqual(srv.settings.get('remoteAccess'), false);
-  assert.strictEqual(await lanUp(), false);
+  await waitFor(lanUp);
+  const r = await fetch(lan + '/', { redirect: 'manual' });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual((await fetch(lan + '/login', { redirect: 'manual' })).status, 302);
+  const phone = new WebSocket(`ws://${lanIp}:${srv.PORT}/ws?role=panel`, { origin: lan });
+  await new Promise((res, rej) => { phone.on('open', res); phone.on('error', rej); });
+  // чужой сайт всё равно не подключится
+  await assert.rejects(new Promise((res, rej) => { const w = new WebSocket(`ws://${lanIp}:${srv.PORT}/ws?role=panel`, { origin: 'http://evil.example' }); w.on('open', res); w.on('error', rej); }));
+  phone.close();
+  localPanel.send(JSON.stringify({ type: 'update', patch: { remoteAccess: false } }));
+  await waitFor(async () => !(await lanUp()));
 });
 
 test('вход с телефона по паролю', { skip: !lanIp && 'нет сетевого адреса' }, async () => {
@@ -104,6 +113,14 @@ test('вход с телефона по паролю', { skip: !lanIp && 'нет
   localPanel.send(JSON.stringify({ type: 'setRemotePassword', password: 'new-pass-777' }));
   await closed;
   assert.strictEqual((await fetch(lan + '/api/media', { headers: { Cookie: c } })).status, 401);
+
+  // пароль можно убрать — панель снова открыта без входа
+  localPanel.send(JSON.stringify({ type: 'clearRemotePassword' }));
+  await waitFor(() => !srv.settings.public().remotePasswordSet);
+  assert.strictEqual((await fetch(lan + '/api/media')).status, 200);
+  localPanel.send(JSON.stringify({ type: 'setRemotePassword', password: 'new-pass-777' }));
+  await waitFor(() => srv.settings.public().remotePasswordSet);
+  assert.strictEqual((await fetch(lan + '/api/media')).status, 401);
 });
 
 test('защита от подбора и выключение доступа', { skip: !lanIp && 'нет сетевого адреса' }, async () => {
